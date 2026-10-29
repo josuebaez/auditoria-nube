@@ -217,7 +217,7 @@ que generó los documentos.
 ### 5.1 Lo que se necesita
 
 - Una cuenta de AWS con permisos de administrador (solo para la instalación).
-- En la PC desde donde se instala: **Terraform 1.6 o superior**, **AWS CLI v2**,
+- En la PC desde donde se instala: **Terraform 1.10 o superior**, **AWS CLI v2**,
   **Docker** y **Python 3.10 o superior**.
 
 ### 5.2 Preparar la cuenta de AWS (una sola vez, en la consola web)
@@ -235,8 +235,21 @@ que generó los documentos.
 
 ### 5.3 Crear la nube
 
+**Primero, el lugar donde Terraform guarda su estado** (una sola vez). El
+estado es la "lista" de todo lo que Terraform creó. Se guarda en un almacén de
+la nube privado, cifrado y con historial, no en la PC ni en OneDrive:
+
 ```bash
-cd infra
+cd infra/estado
+terraform init
+terraform apply
+terraform output -raw backend_hcl > ../backend.hcl
+cd ..
+```
+
+**Después, la nube:**
+
+```bash
 cp terraform.tfvars.example terraform.tfvars
 ```
 
@@ -254,27 +267,28 @@ Editar `terraform.tfvars`:
 Después:
 
 ```bash
-terraform init
+terraform init -backend-config=backend.hcl
 terraform apply
 ```
 
-Terraform muestra lo que va a crear y pide confirmar con `yes`. Al terminar,
-llega un correo de AWS a cada dirección de alertas: **hay que aceptarlo** o no
-llegarán avisos.
+Terraform muestra lo que va a crear y pide confirmar con `yes`. Mostrará el
+aviso "Aún no hay imagen del trabajador": es normal hasta el paso 5.4. Al
+terminar, llega un correo de AWS a cada dirección de alertas: **hay que
+aceptarlo** o no llegarán avisos.
 
 ### 5.4 Construir la imagen de las máquinas
 
 ```bash
 cd worker
 ./build_push.sh /ruta/Motor_v3.zip
-```
-
-El programa imprime una **etiqueta** (la huella del Motor). Con ella:
-
-```bash
 cd ../infra
-terraform apply -var imagen_tag=<etiqueta>
+terraform apply
 ```
+
+La imagen se etiqueta con la huella del Motor más una huella corta del código
+del trabajador (`<motor>-w<trabajador>`). El script guarda la etiqueta en
+`infra/imagen.auto.tfvars`, y Terraform la toma sola en cada `apply`. Las
+etiquetas no se pueden reescribir: si la imagen ya existe, no se vuelve a subir.
 
 ### 5.5 Preparar la PC de la oficina
 
@@ -346,14 +360,22 @@ python oficina/oficina.py perfil listar
 Cada lote queda amarrado al catálogo con que se encoló; un lote nunca cambia
 de catálogo a media corrida.
 
-### Actualizar el Motor
+### Actualizar el Motor o el código de las máquinas
 
-1. Actualizar el Motor en la oficina.
-2. `./worker/build_push.sh <Motor nuevo>` → anota la etiqueta.
-3. `cd infra && terraform apply -var imagen_tag=<etiqueta>`
+1. Actualizar el Motor en la oficina (o el código de `worker/`).
+2. `./worker/build_push.sh <Motor>`
+3. `cd infra && terraform apply`
 
-Mientras no se haga, las máquinas rechazarán los paquetes nuevos con el motivo
-*"versión del Motor distinta"*.
+Si cambió el Motor y no se hace, las máquinas rechazarán los paquetes nuevos con
+el motivo *"versión del Motor distinta"*. Si solo cambió el código de `worker/`,
+las máquinas siguen con el código anterior hasta que se haga.
+
+### Cuando AWS reclama una máquina Spot
+
+AWS avisa unos 2 minutos antes. La máquina devuelve su tarea a la fila en ese
+momento y otra la retoma; repetir una tarea es seguro (no cobra ni cuenta
+doble). En el registro se ve: *"Señal de término recibida: la tarea en curso
+vuelve a la cola"*.
 
 ### Quitar un corte de gasto
 
@@ -434,8 +456,9 @@ Conviene probar una restauración una vez al mes.
 - **Las credenciales del Motor no salen de la oficina.** El paquete excluye
   `credenciales/`, `cache/` y sesiones.
 - **Archivos que no se suben al repositorio** (están en `.gitignore`):
-  `terraform.tfvars`, el estado de Terraform, `oficina.yaml`, `infra.json`,
-  la bitácora de resultados y la carpeta del Motor.
+  `terraform.tfvars`, `imagen.auto.tfvars`, el estado de Terraform (vive en su
+  almacén de la nube; ver 5.3), `oficina.yaml`, `infra.json`, la bitácora de
+  resultados y la carpeta del Motor.
 - **Llave de acceso de la oficina:** no se guarda en Terraform. Se crea a mano
   y se recomienda rotarla periódicamente, o mejor, usar IAM Identity Center.
 
@@ -443,9 +466,20 @@ Conviene probar una restauración una vez al mes.
 
 ## 11. Pruebas
 
+Todo lo necesario para las pruebas se instala con:
+
 ```bash
-pip install moto pytest boto3 pyyaml openpyxl pymupdf
-python pruebas/prueba_local.py
+pip install -r pruebas/requirements.txt
+```
+
+**Revisión automática:** en cada cambio que se sube a GitHub se corren solas
+las pruebas simuladas y la validación de Terraform (pestaña *Actions* del
+repositorio). Si algo falla, GitHub lo marca en rojo.
+
+Prueba completa con el Motor real:
+
+```bash
+python pruebas/prueba_local.py --motor <carpeta-del-motor>
 ```
 
 Simula AWS completo en la PC y recorre dos versiones de un lote: publicar
@@ -458,7 +492,7 @@ gasto no se anota doble y el avance de cada etapa no se cuenta doble (si se
 contara doble, el Excel se armaría antes de que terminaran todas las tareas).
 
 ```bash
-pip install pytest "moto[s3,dynamodb]" -r worker/requirements.txt
+pip install -r pruebas/requirements.txt
 python -m pytest pruebas/prueba_reintentos.py -v
 ```
 
