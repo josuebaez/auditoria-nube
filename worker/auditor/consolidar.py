@@ -196,6 +196,24 @@ def imagenes_vigentes(nube: Nube, m: Dict[str, Any]) -> Dict[str, List[Dict[str,
     return _vigente(nube, m, "imagenes")
 
 
+def logos_del_motor(hs: List[Dict[str, Any]], inv: Dict[str, List[Dict[str, Any]]]
+                    ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """El Motor (pto 20) marca como repetida toda imagen igual entre folios, incluido el logotipo
+    de la portada y de encabezados y pies. Esas no cuentan: si en la página no quedó ninguna imagen
+    en el inventario (que ya excluye portada, encabezado/pie y lo diminuto), el hallazgo se descarta."""
+    quedan, fuera = [], []
+    for h in hs:
+        if (h.get("origen") == "capa1" and str(h.get("punto")) == "20" and h.get("archivo") in inv
+                and "imagen idéntica" in str(h.get("detectado", ""))
+                and not any(str(i["pagina"]) == str(h.get("pagina")) for i in inv[h["archivo"]])):
+            fuera.append({"origen": "capa1", "archivo": h["archivo"], "punto": h["punto"],
+                          "candidato": h["detectado"],
+                          "motivo": "Logotipo de portada, encabezado o pie: se permite repetido."})
+        else:
+            quedan.append(h)
+    return quedan, fuera
+
+
 def bitacora_visualizaciones(m: Dict[str, Any], bit: Dict[str, Dict[str, Any]], pendientes: List[str],
                              tope: int) -> List[Dict[str, Any]]:
     """BITACORA_VISUALIZACIONES.json: una entrada por documento con las páginas con imagen o
@@ -900,8 +918,11 @@ def ejecutar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
 
     # Imágenes repetidas y firmas (código, sin modelo): contra todo el lote.
     cfg_img = IM.config(P())
-    casos_img = IM.comparar(imagenes_vigentes(nube, m), cfg_img) if cfg_img["activo"] else []
+    inv_img = imagenes_vigentes(nube, m) if cfg_img["activo"] else {}
+    casos_img = IM.comparar(inv_img, cfg_img) if cfg_img["activo"] else []
     hs += [IM.a_hallazgo(c, cfg_img) for c in casos_img]
+    hs, desc_logos = logos_del_motor(hs, inv_img)
+    descartados += desc_logos
     # Lo que decidió la revisora (Excel de revisión ya subido, de esta versión o de las anteriores).
     dictamenes, manuales = revisiones(nube, m)
     hs, desc_revisora, por_revisar = aplicar_revision(m, hs, casos_img, dictamenes, manuales)

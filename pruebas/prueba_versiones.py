@@ -422,6 +422,19 @@ def test_hallazgos_de_la_revisora(corrida):
     assert [(c["archivo"], c["punto"]) for c in pregunta] == [(nombre(3), 38)]
 
 
+def test_logotipo_repetido_del_motor_no_es_hallazgo():
+    from auditor.consolidar import logos_del_motor
+    inv = {"a.pdf": [{"pagina": 3}], "b.pdf": []}
+    hs = [{"origen": "capa1", "punto": "20", "archivo": "a.pdf", "pagina": "1", "detectado": "imagen idéntica (md5 x)"},
+          {"origen": "capa1", "punto": "20", "archivo": "a.pdf", "pagina": "3", "detectado": "imagen idéntica (md5 y)"},
+          {"origen": "capa1", "punto": "20", "archivo": "b.pdf", "pagina": "2", "detectado": "imagen idéntica (md5 x)"},
+          {"origen": "capa1", "punto": "20", "archivo": "c.pdf", "pagina": "1", "detectado": "imagen idéntica (md5 x)"},
+          {"origen": "capa1", "punto": "1", "archivo": "a.pdf", "pagina": "1", "detectado": "página casi vacía"}]
+    quedan, fuera = logos_del_motor(hs, inv)
+    assert [(h["archivo"], h["pagina"]) for h in quedan] == [("a.pdf", "3"), ("c.pdf", "1"), ("a.pdf", "1")]
+    assert len(fuera) == 2 and all("Logotipo" in d["motivo"] for d in fuera)
+
+
 def test_excel_de_revision(corrida):
     from openpyxl import load_workbook
     ruta = corrida["excel"] / "REVISION_CLIENTE_DEMO_L1_V02.xlsx"

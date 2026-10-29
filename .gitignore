@@ -9,6 +9,7 @@ oficina/.cache_monitor.json
 oficina/bitacora_resultados.jsonl
 worker/motor/
 pruebas/salida/
+pruebas/salida_real/
 __pycache__/
 worker/_tmp_motor/
 .venv/

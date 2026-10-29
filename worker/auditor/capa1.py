@@ -37,9 +37,9 @@ def ejecutar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
         cmd += ["--con-modelo"]
 
     entorno = dict(os.environ, FABRICA_DATA=str(paq.datos), FABRICA_MES=paq.periodo,
-                   PYTHONPATH=str(nube.cfg.motor_dir / "src"))
+                   PYTHONPATH=str(nube.cfg.motor_dir / "src"), PYTHONIOENCODING="utf-8")
     proc = subprocess.run(cmd, cwd=str(nube.cfg.motor_dir), env=entorno, capture_output=True,
-                          text=True, timeout=3 * 3600)
+                          text=True, encoding="utf-8", errors="replace", timeout=3 * 3600)
     registro = (proc.stdout or "")[-20000:] + "\n--- stderr ---\n" + (proc.stderr or "")[-20000:]
     pref = prefijo_resultados(paq.manifiesto)
     nube.escribir_bytes(f"{pref}/capa1/registros/{tarea['task_id']}.log", registro.encode("utf-8"),
