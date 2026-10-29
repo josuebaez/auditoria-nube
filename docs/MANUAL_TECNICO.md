@@ -115,6 +115,29 @@ resuelve así:
   paga una sola vez. El punto 33 (informe repetido entre folios) las sigue
   marcando, como pide el catálogo.
 
+### Imágenes repetidas y firmas (código, sin IA)
+
+`worker/auditor/imagenes.py`. Al preparar la segunda revisión se saca una
+huella de cada imagen de cada PDF: una exacta y otra "por parecido", que
+reconoce la misma foto reescalada o recomprimida. Al consolidar se comparan
+contra todo el lote. Para los documentos que no cambiaron se usa su
+inventario de la versión anterior. Resultados:
+
+- **Imagen repetida** (punto 20): la misma foto en cualquier otro lugar del
+  lote, incluso en el mismo documento.
+- **Firma repetida** (punto 6): la misma firma dos veces en un documento.
+- **Firmas encimadas** (punto 27).
+
+No cuentan la portada, las franjas de encabezado y pie (logos) ni las imágenes
+diminutas. Una imagen se considera firma si cerca tiene palabras como
+"Firma", "Responsable", "Elaboró", etc. Todo se ajusta en el perfil, en la
+sección `imagenes_repetidas`.
+
+Los casos salen en el Excel oficial con la nota "por confirmar" y en la hoja
+POR REVISAR del **Excel de revisión** (`consolidado/REVISION_*.xlsx`), donde la
+revisora decide si es error. Ese Excel también tiene la hoja NUEVOS, para
+errores que el sistema no detectó.
+
 ### Documentos que la IA no alcanzó a analizar
 
 No se reintentan dentro de la misma versión (para no gastar de más). En cambio:
@@ -402,8 +425,10 @@ python -m pytest pruebas/prueba_pendientes.py -v
 
 Prueba de versiones (tampoco necesita el Motor; lo simula): recorre un lote en
 tres versiones y comprueba que lo no corregido se mantiene, que una copia
-exacta se paga una vez y que una foto sin cambios no se vuelve a pagar ni
-pierde su hallazgo.
+exacta se paga una vez, que una foto sin cambios no se vuelve a pagar ni
+pierde su hallazgo, que se detectan imágenes repetidas y firmas, y que el
+Excel de revisión sale completo. Con `PRUEBA_SALIDA=<carpeta>` deja ahí los
+Excel de ejemplo.
 
 ```bash
 python -m pytest pruebas/prueba_versiones.py -v

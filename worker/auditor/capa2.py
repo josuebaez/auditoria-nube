@@ -28,6 +28,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from . import extraccion as EX
 from . import fuentes as FU
+from . import imagenes as IM
 from .nube import Nube
 from .perfil import P
 from .paquete import PaqueteRechazado, materializar, prefijo_resultados
@@ -124,6 +125,8 @@ def preparar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
     max_chars = int(perfil.get("max_caracteres_por_pdf", 26000))
     reglas_perfil = perfil.reglas
     fuentes = FU.cargar(perfil, paq.datos)
+    cfg_img = IM.config(perfil)
+    inventarios: Dict[str, List[Dict[str, Any]]] = {}  # imágenes de cada PDF (consolidar las compara)
     pref_r = prefijo_resultados(m)
 
     # Páginas con imagen ya revisadas en la versión previa: no se vuelven a pagar, y consolidar
@@ -169,6 +172,11 @@ def preparar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
         ficha = refs.ficha(nombre, info.get("proveedor", ""))
         for h in EX.aplicar_reglas(doc, reglas_perfil):
             reglas.append({**h, "archivo": nombre})
+        if cfg_img["activo"]:
+            try:
+                inventarios[nombre] = IM.inventario(ruta, cfg_img)
+            except Exception as e:  # noqa: BLE001 - no detiene la revisión del documento
+                print(f"aviso: no se pudieron leer las imágenes de {nombre}: {e}", flush=True)
         rid = f"{info['sha256'][:24]}"
         if rid in mapa:  # copia exacta de otro documento (otro folio): la IA lo revisa una sola vez
             mapa[rid].setdefault("copias", []).append(nombre)
@@ -242,6 +250,7 @@ def preparar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
                         "application/x-ndjson")
     nube.escribir_json(f"{pref_r}/capa2/digests/{tid}.json", digests_nuevos)
     nube.escribir_json(f"{pref_r}/capa2/visuales_omitidas/{tid}.json", omitidas)
+    nube.escribir_json(f"{pref_r}/capa2/imagenes/{tid}.json", inventarios)
     # Qué documentos pasaron por la segunda revisión en esta versión (los lee consolidar).
     nube.escribir_json(f"{pref_r}/capa2/archivos/{tid}.json", sorted(paq.pdfs))
 

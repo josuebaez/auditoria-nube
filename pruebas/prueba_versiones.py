@@ -41,18 +41,45 @@ def nombre(i: int) -> str:
     return f"PROV A/PROV A - ENTREGABLE - {100 + i} - abcd{i:04d}.pdf"
 
 
-def crear_pdf(ruta: Path, defecto: bool = True, extra: str = "") -> None:
+def imagen(semilla: int, w: int = 60, h: int = 40) -> "pymupdf.Pixmap":
+    """Una «foto» con dibujo propio (degradados): misma semilla = misma foto a cualquier tamaño."""
+    import math
+    pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, w, h), False)
+    for y in range(h):
+        for x in range(w):
+            u, v = x / w, y / h
+            a = int(127 + 120 * math.sin(6 * u + semilla) * math.cos(5 * v + semilla * 1.7))
+            pix.set_pixel(x, y, (a, (a * 3 + semilla * 40) % 256, 255 - a))
+    return pix
+
+
+FOTO = {1: 11, 2: 22, 3: 33, 4: 22}        # el 104 usa la foto del 102 (en otro tamaño)
+FIRMA_A, FIRMA_B, LOGO, PORTADA = 101, 202, 303, 404
+
+
+def crear_pdf(ruta: Path, i: int, defecto: bool = True, extra: str = "") -> None:
+    """Portada con imagen (no cuenta), logo en el encabezado (no cuenta), foto con su pie y firmas."""
     ruta.parent.mkdir(parents=True, exist_ok=True)
     d = pymupdf.open()
     p = d.new_page()
+    p.insert_image(pymupdf.Rect(150, 450, 450, 650), pixmap=imagen(PORTADA))   # portada igual en todos
     p.insert_textbox(pymupdf.Rect(72, 72, 540, 400), PL.TEXTO + (DEFECTO if defecto else "") + extra, fontsize=10)
     p.insert_text((480, 780), "Pagina 1 de 2")
     p = d.new_page()
-    p.insert_text((72, 72), "Evidencia fotografica del servicio")
-    foto = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 60, 40), False)
-    foto.set_rect(foto.irect, (200, 40, 40))
+    p.insert_image(pymupdf.Rect(40, 20, 140, 60), pixmap=imagen(LOGO))         # logo del encabezado
+    p.insert_text((72, 90), "Evidencia fotografica del servicio")
+    foto = imagen(FOTO[i])
+    if i == 4:   # la foto del 102, agrandada (otro archivo de imagen, misma foto)
+        foto = pymupdf.Pixmap(foto, 120, 80)
     p.insert_image(pymupdf.Rect(72, 100, 372, 300), pixmap=foto)
     p.insert_text((72, 330), "Figura 1. Equipo de climatizacion revisado")
+    p.insert_image(pymupdf.Rect(72, 560, 232, 610), pixmap=imagen(FIRMA_A, 80, 25))  # la misma en todos
+    p.insert_text((72, 625), "Firma del responsable")
+    if i == 1:   # dos firmas distintas, encimadas
+        p.insert_image(pymupdf.Rect(150, 570, 310, 620), pixmap=imagen(FIRMA_B, 80, 25))
+    if i == 3:   # la misma firma dos veces en el documento
+        p.insert_image(pymupdf.Rect(330, 560, 490, 610), pixmap=imagen(FIRMA_A, 80, 25))
+        p.insert_text((330, 625), "Firma de quien recibe")
     p.insert_text((480, 780), "Pagina 2 de 2")
     d.save(str(ruta))
 
@@ -86,7 +113,7 @@ class Claude:
         imagenes = re.search(r"^PÁGINAS QUE VIENEN COMO IMAGEN: (.+)$", texto, re.M).group(1)
         self.llamadas.append((archivo, imagenes))
         hallazgos = []
-        if "- 103 -" in archivo and imagenes.startswith("2"):
+        if "- 103 -" in archivo and "2" in imagenes.replace(" ", "").split(","):
             hallazgos.append({"punto": 27, "pagina": 2, "defecto": "foto cortada", "cita": "",
                               "detectado": "La foto de la página 2 sale cortada por la derecha.",
                               "contraste": "Diseño esperado del catálogo", "porque": "Una imagen cortada no se ve completa.",
@@ -162,14 +189,14 @@ def corrida(tmp_path_factory):
             return claude.llamadas[antes:]
 
         for i in range(1, 5):
-            crear_pdf(pdfs / nombre(i))
+            crear_pdf(pdfs / nombre(i), i)
         shutil.copyfile(pdfs / nombre(4), pdfs / nombre(5))
         out = {"llamadas": {}}
         out["llamadas"]["v01"] = version("v01", None)
         for i in (1, 2):                                   # reparación: solo se corrigen el 101 y el 102
-            crear_pdf(pdfs / nombre(i), defecto=False)
+            crear_pdf(pdfs / nombre(i), i, defecto=False)
         out["llamadas"]["v02"] = version("v02", "v01", capa2="todos")
-        crear_pdf(pdfs / nombre(3), extra=" Se agrego la bitacora de visitas.")  # cambia solo la pág. 1
+        crear_pdf(pdfs / nombre(3), 3, extra=" Se agrego la bitacora de visitas.")  # cambia solo la pág. 1
         out["llamadas"]["v03"] = version("v03", "v02", capa2="auto")
 
         def consolidado(v):
@@ -181,6 +208,12 @@ def corrida(tmp_path_factory):
                 criterios.update(json.loads(s3.get_object(Bucket=BUCKET, Key=o["Key"])["Body"].read()))
             return hs, criterios
         out["v02"], out["v03"] = consolidado("v02"), consolidado("v03")
+        destino = Path(os.environ.get("PRUEBA_SALIDA") or tmp / "excel")  # para ver los Excel de ejemplo
+        destino.mkdir(parents=True, exist_ok=True)
+        for o in s3.list_objects_v2(Bucket=BUCKET, Prefix=f"resultados/{LOTE}/")["Contents"]:
+            if o["Key"].endswith(".xlsx") and "/consolidado/" in o["Key"]:
+                s3.download_file(BUCKET, o["Key"], str(destino / Path(o["Key"]).name))
+        out["excel"] = destino
         W.MANEJADORES.clear()
         W.MANEJADORES.update(manejadores)
         yield out
@@ -215,7 +248,8 @@ def test_foto_sin_cambio_no_se_paga_otra_vez_y_conserva_su_hallazgo(corrida):
     assert 27 in _puntos(hs, 3)
     llamadas = corrida["llamadas"]["v03"]
     assert [a for a, _ in llamadas] == [nombre(3)]           # solo lo que cambió
-    assert llamadas[0][1].startswith("ninguna")             # la foto (pág. 2) no se volvió a mandar
+    enviadas = llamadas[0][1].replace(" ", "").split(",")
+    assert "2" not in enviadas and "1" in enviadas          # la foto (pág. 2) no se volvió a mandar; la 1 cambió
     hs, _ = corrida["v03"]
     foto = [h for h in hs if h["archivo"] == nombre(3) and h["punto"] == 27]
     assert foto and foto[0]["pagina"] == 2                  # y su hallazgo se conserva
@@ -223,7 +257,50 @@ def test_foto_sin_cambio_no_se_paga_otra_vez_y_conserva_su_hallazgo(corrida):
 
 def test_otras_fotos_iguales_no_heredan_el_hallazgo(corrida):
     hs, _ = corrida["v03"]
-    assert all(27 not in _puntos(hs, i) for i in (1, 2, 4, 5))
+    de_la_ia = [h for h in hs if h["punto"] == 27 and h["origen"] == "capa2"]
+    assert {h["archivo"] for h in de_la_ia} == {nombre(3)}
+
+
+# ------------------------------------------------- imágenes repetidas y firmas
+def _casos(hs, origen="imagenes"):
+    return {(h["archivo"], h["punto"]) for h in hs if h.get("origen") == origen}
+
+
+def test_imagen_repetida_en_el_lote_aunque_cambie_de_tamano(corrida):
+    hs, _ = corrida["v02"]
+    repetidas = {a for a, p in _casos(hs) if p == 20}
+    # 104 usa la foto del 102 en otro tamaño; 105 es copia del 104. Portada y logo no cuentan.
+    assert repetidas == {nombre(2), nombre(4), nombre(5)}
+
+
+def test_firmas(corrida):
+    hs, _ = corrida["v02"]
+    casos = _casos(hs)
+    assert (nombre(3), 6) in casos                     # la misma firma dos veces en el 103
+    assert (nombre(1), 27) in casos                    # dos firmas encimadas en el 101
+    # La misma firma en todos los documentos es normal: no se marca en los demás.
+    assert not {(a, p) for a, p in casos if p == 6} - {(nombre(3), 6)}
+
+
+def test_imagenes_se_comparan_contra_todo_el_lote_en_versiones_siguientes(corrida):
+    # En la v03 solo se preparó el 103; el resto del lote se compara con su inventario anterior.
+    hs, _ = corrida["v03"]
+    assert {a for a, p in _casos(hs) if p == 20} == {nombre(2), nombre(4), nombre(5)}
+
+
+def test_excel_de_revision(corrida):
+    from openpyxl import load_workbook
+    ruta = corrida["excel"] / "REVISION_CLIENTE_DEMO_L1_V02.xlsx"
+    wb = load_workbook(ruta)
+    assert wb.sheetnames[:3] == ["INSTRUCCIONES", "POR REVISAR", "NUEVOS"]
+    assert wb["LISTAS"].sheet_state == "hidden"
+    ws = wb["POR REVISAR"]
+    filas = [r for r in ws.iter_rows(min_row=2, values_only=True) if r[0]]
+    hs, _ = corrida["v02"]
+    assert len(filas) == len([h for h in hs if h.get("origen") == "imagenes"])
+    assert len(ws._images) >= len(filas)                                # miniaturas de ambas imágenes
+    assert any('"Es error,No es error"' in dv.formula1 for dv in ws.data_validations.dataValidation)
+    assert wb["NUEVOS"]["B2"].value.startswith("=IFERROR(VLOOKUP(A2")   # el folio se llena solo
 
 
 if __name__ == "__main__":

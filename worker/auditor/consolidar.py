@@ -41,6 +41,7 @@ from openpyxl.utils.units import pixels_to_EMU
 
 from . import extraccion as EX
 from . import fuentes as FU
+from . import imagenes as IM
 from .perfil import P
 from .nube import Nube
 from .paquete import cargar_jsonl, leer_manifiesto, materializar, prefijo_resultados
@@ -132,6 +133,18 @@ def _manifiesto_de(nube: Nube, lote: str, version: str) -> Optional[Dict[str, An
     return None
 
 
+def _cadena(nube: Nube, m: Dict[str, Any]):
+    """Versiones del lote de la actual hacia atrás, con su manifiesto. Quien la recorre, después
+    de cada versión, descarta los documentos que cambiaron en ella: lo anterior ya no les aplica."""
+    version, man = m["version"], m
+    while version and man:
+        yield version, man
+        if man.get("cambiados") is None:
+            return  # sin versión previa con el mismo contenido
+        version = man.get("version_previa")
+        man = _manifiesto_de(nube, m["lote"], version) if version else None
+
+
 def capa1_vigente(nube: Nube, m: Dict[str, Any], nombres: Dict[str, str]) -> List[Dict[str, Any]]:
     """Hallazgos crudos del Motor vigentes para cada documento de esta versión.
 
@@ -141,8 +154,7 @@ def capa1_vigente(nube: Nube, m: Dict[str, Any], nombres: Dict[str, str]) -> Lis
     """
     faltan = set(m["archivos"])
     crudos: List[Dict[str, Any]] = []
-    version, man = m["version"], m
-    while version and man and faltan:
+    for version, man in _cadena(nube, m):
         pref = f"resultados/{m['lote']}/{version}/capa1/"
         auditados: set = set()
         for o in nube.listar(f"{pref}archivos/"):
@@ -154,13 +166,27 @@ def capa1_vigente(nube: Nube, m: Dict[str, Any], nombres: Dict[str, str]) -> Lis
         if tomar:
             crudos += [h for h in _leer_prefijo(nube, pref) if "punto" in h
                        and nombres.get(Path(str(h.get("archivo", ""))).name, h.get("archivo")) in tomar]
-        faltan -= tomar
-        if man.get("cambiados") is None:
-            break  # sin versión previa con el mismo contenido
-        faltan -= set(man["cambiados"])  # cambiaron aquí sin pasar por el Motor: lo anterior ya no aplica
-        version = man.get("version_previa")
-        man = _manifiesto_de(nube, m["lote"], version) if version else None
+        faltan -= tomar | set(man.get("cambiados") or [])
+        if not faltan:
+            break
     return crudos
+
+
+def imagenes_vigentes(nube: Nube, m: Dict[str, Any]) -> Dict[str, List[Dict[str, Any]]]:
+    """Inventario de imágenes de cada documento: el de esta versión o, si el documento no cambió,
+    el de la versión más reciente que lo tenga (así se compara contra todo el lote aunque en esta
+    versión solo se haya preparado lo que cambió)."""
+    faltan = set(m["archivos"])
+    inv: Dict[str, List[Dict[str, Any]]] = {}
+    for version, man in _cadena(nube, m):
+        for o in nube.listar(f"resultados/{m['lote']}/{version}/capa2/imagenes/"):
+            for a, items in nube.leer_json(o["Key"]).items():
+                if a in faltan:
+                    inv[a] = items
+        faltan -= set(inv) | set(man.get("cambiados") or [])
+        if not faltan:
+            break
+    return inv
 
 
 # ------------------------------------------------------------------ punto 33
@@ -217,7 +243,9 @@ class Capturas:
         doc = None
         if info:
             try:
-                p = self.nube.bajar(info["key"], self.dir / f"{info['sha256']}.pdf")
+                p = self.dir / f"{info['sha256']}.pdf"
+                if not p.exists():  # copias exactas (mismo contenido) comparten el archivo
+                    self.nube.bajar(info["key"], p)
                 doc = fitz.open(str(p))
             except Exception:  # noqa: BLE001
                 doc = None
@@ -234,7 +262,9 @@ class Capturas:
         r = pg.rect
         clip = r
         cita = str(h.get("cita") or "").strip()
-        if cita:
+        if h.get("bbox"):  # imagen o firma ubicada: se recorta esa zona
+            clip = (fitz.Rect(h["bbox"]) + (-12, -12, 12, 12)) & r
+        elif cita:
             hits = pg.search_for(cita[:60]) or pg.search_for(" ".join(cita.split()[:5]))
             if hits:
                 y0 = max(r.y0, hits[0].y0 - 40)
@@ -244,6 +274,17 @@ class Capturas:
             pix = pg.get_pixmap(dpi=90 if clip != r else 50, clip=clip)
             self.total += 1
             return pix.tobytes("jpeg", jpg_quality=60)
+        except Exception:  # noqa: BLE001
+            return None
+
+    def recorte(self, archivo: str, pagina: int, bbox: List[float]) -> Optional[bytes]:
+        """Miniatura de una imagen o firma (Excel de revisión); no cuenta para el tope del Excel oficial."""
+        doc = self._doc(archivo)
+        if doc is None or not (1 <= pagina <= len(doc)):
+            return None
+        pg = doc[pagina - 1]
+        try:
+            return pg.get_pixmap(dpi=72, clip=(fitz.Rect(bbox) + (-6, -6, 6, 6)) & pg.rect).tobytes("jpeg", jpg_quality=60)
         except Exception:  # noqa: BLE001
             return None
 
@@ -468,6 +509,107 @@ def _hoja_info(wb, m: Dict[str, Any], nube: Nube, fuentes: Dict[str, Any], resum
         c.font = Font(bold=True)
 
 
+# ------------------------------------------------------- Excel de revisión
+EDITABLE = PatternFill("solid", fgColor="FFF2CC")
+INSTRUCCIONES = [
+    "EXCEL DE REVISIÓN · {lote} · {version}",
+    "",
+    "Este archivo es para la revisora. El Excel oficial de auditoría no se modifica.",
+    "",
+    "1. Hoja POR REVISAR: casos que el sistema no puede decidir solo (imágenes repetidas, firmas",
+    "   repetidas o encimadas). Revisar las dos imágenes y elegir en DICTAMEN:",
+    "     · Es error     → sigue como hallazgo en la siguiente versión.",
+    "     · No es error  → no se vuelve a reportar mientras el documento no cambie.",
+    "   El comentario es opcional.",
+    "",
+    "2. Hoja NUEVOS: errores que el sistema no detectó. Una fila por error: elegir el archivo y el",
+    "   punto del catálogo en las listas, y escribir la página, qué está mal y qué corregir.",
+    "   El folio se llena solo.",
+    "",
+    "3. Guardar el archivo (con Excel) y avisar a quien opera el sistema para que lo suba.",
+    "",
+    "Solo se editan las celdas amarillas.",
+]
+
+
+def excel_revision(ruta: Path, m: Dict[str, Any], casos: List[Dict[str, Any]], hs: List[Dict[str, Any]],
+                   fichas: Dict[str, Dict[str, str]], cap: Capturas) -> None:
+    """Excel editable para la revisora: confirma los casos dudosos y agrega lo que no se detectó."""
+    from openpyxl.worksheet.datavalidation import DataValidation
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "INSTRUCCIONES"
+    for linea in INSTRUCCIONES:
+        ws.append([linea.format(lote=m["lote"], version=m["version"])])
+    ws["A1"].font = Font(bold=True, size=13)
+    ws.column_dimensions["A"].width = 100
+
+    archivos = sorted(m["archivos"])
+    puntos = [f"{k} · {v.get('nombre', '')}" for k, v in sorted(P().puntos.items()) if not v.get("retirado")]
+
+    # POR REVISAR
+    ws = wb.create_sheet("POR REVISAR")
+    _encabezados(ws, ["ID", "FOLIO", "ARCHIVO", "PÁGINA", "PUNTO", "QUÉ SE DETECTÓ", "IMAGEN", "COINCIDE CON",
+                      "IMAGEN QUE COINCIDE", "DICTAMEN", "COMENTARIO"],
+                 [13, 9, 40, 8, 22, 50, 34, 40, 34, 14, 30])
+    por_id = {h.get("id_revision"): h for h in hs if h.get("id_revision")}
+    dictamen = DataValidation(type="list", formula1='"Es error,No es error"', allow_blank=True)
+    ws.add_data_validation(dictamen)
+    fila = 1
+    for c in casos:
+        h = por_id.get(c["id"])
+        if h is None:
+            continue
+        fila += 1
+        o = c["coincide"][0]
+        nombre_punto = P().puntos.get(h["punto"], {}).get("nombre", "")
+        valores = [c["id"], fichas.get(c["archivo"], {}).get("folio", ""), c["archivo"], c["pagina"],
+                   f"{h['punto']} · {nombre_punto}", h["detectado"].replace(" (Por confirmar en el Excel de revisión.)", ""),
+                   None, f"{o['archivo']} (pág. {o['pagina']})", None, None, None]
+        for col, v in enumerate(valores, 1):
+            _celda(ws, fila, col, v)
+        for col in (10, 11):
+            ws.cell(row=fila, column=col).fill = EDITABLE
+        dictamen.add(ws.cell(row=fila, column=10))
+        alto = 0.0
+        for col, (a, p, b) in ((7, (c["archivo"], c["pagina"], c["bbox"])), (9, (o["archivo"], o["pagina"], o["bbox"]))):
+            jpg = cap.recorte(a, p, b)
+            if jpg:
+                alto = max(alto, _anclar(ws, [jpg], fila, col))
+        ws.row_dimensions[fila].height = min(ALTO_MAX_FILA_PT, max(45, alto))
+    if fila == 1:
+        ws.append(["Sin casos por revisar en esta versión."])
+    ws.freeze_panes = "B2"
+
+    # NUEVOS
+    ws = wb.create_sheet("NUEVOS")
+    _encabezados(ws, ["ARCHIVO", "FOLIO", "PÁGINA", "PUNTO DEL CATÁLOGO", "QUÉ ESTÁ MAL", "ACCIÓN CORRECTIVA",
+                      "COMENTARIO"], [45, 10, 9, 34, 50, 50, 30])
+    lista_arch = DataValidation(type="list", formula1=f"=LISTAS!$A$1:$A${max(1, len(archivos))}", allow_blank=True)
+    lista_pto = DataValidation(type="list", formula1=f"=LISTAS!$D$1:$D${max(1, len(puntos))}", allow_blank=True)
+    ws.add_data_validation(lista_arch)
+    ws.add_data_validation(lista_pto)
+    for fila in range(2, 102):
+        for col in range(1, 8):
+            _celda(ws, fila, col, None)
+            if col != 2:
+                ws.cell(row=fila, column=col).fill = EDITABLE
+        ws.cell(row=fila, column=2, value=f'=IFERROR(VLOOKUP(A{fila},LISTAS!$A:$B,2,FALSE),"")')
+        lista_arch.add(ws.cell(row=fila, column=1))
+        lista_pto.add(ws.cell(row=fila, column=4))
+    ws.freeze_panes = "A2"
+
+    # LISTAS (oculta): archivos con su folio y puntos del catálogo para las listas desplegables.
+    li = wb.create_sheet("LISTAS")
+    for i, a in enumerate(archivos, 1):
+        li.cell(row=i, column=1, value=a)
+        li.cell(row=i, column=2, value=fichas.get(a, {}).get("folio", ""))
+    for i, p in enumerate(puntos, 1):
+        li.cell(row=i, column=4, value=p)
+    li.sheet_state = "hidden"
+    wb.save(ruta)
+
+
 NO_ANALIZADO = "La IA no alcanzó a analizar este documento; se revisará en la siguiente versión."
 
 
@@ -483,8 +625,9 @@ def arrastrar(m: Dict[str, Any], previos: List[Dict[str, Any]], pendientes_prev:
     - Si estaba pendiente de la IA y tampoco se revisó ahora: sigue pendiente (nunca aparece limpio).
     """
     sin_cambio = set(m["archivos"]) - set(m.get("cambiados") or [])
-    hs = [{**h, "arrastrado": True} for h in previos
-          if h["archivo"] in sin_cambio and h["archivo"] not in archivos_ia and h.get("origen") != "capa1"]
+    hs = [{**h, "arrastrado": True} for h in previos  # Motor e imágenes repetidas se recalculan aparte
+          if h["archivo"] in sin_cambio and h["archivo"] not in archivos_ia
+          and h.get("origen") not in ("capa1", "imagenes")]
     errores = [{"archivo": a, "error": f"pendiente desde la versión {m['version_previa']}", "arrastrado": True}
                for a in sorted(set(pendientes_prev) & sin_cambio - archivos_ia)]
     return hs, errores
@@ -498,7 +641,7 @@ def visuales_conservadas(previos: List[Dict[str, Any]], omitidas: List[Dict[str,
     visuales = visuales - {30, 41}  # visuales que también se citan con texto: esos se revisan con el texto
     por_pagina: Dict[Tuple, List[Dict[str, Any]]] = collections.defaultdict(list)
     for h in previos:
-        if int(h["punto"]) in visuales:
+        if int(h["punto"]) in visuales and h.get("origen") != "imagenes":  # esas se recalculan
             por_pagina[(h["archivo"], h.get("pagina"))].append(h)
     out = []
     for o in omitidas:
@@ -634,6 +777,11 @@ def ejecutar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
 
     pendientes = sorted({e.get("archivo") for e in errores if e.get("archivo") in m["archivos"]})
 
+    # Imágenes repetidas y firmas (código, sin modelo): contra todo el lote.
+    cfg_img = IM.config(P())
+    casos_img = IM.comparar(imagenes_vigentes(nube, m), cfg_img) if cfg_img["activo"] else []
+    hs += [IM.a_hallazgo(c, cfg_img) for c in casos_img]
+
     # 3. Enriquecer, punto 33, deduplicar
     fichas = {n: refs.ficha(n, i.get("proveedor", "")) for n, i in m["archivos"].items()}
     folio_de = {n: f.get("folio", "") for n, f in fichas.items()}
@@ -679,11 +827,13 @@ def ejecutar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
             ws_c.append([pts, "(todos)", f"Puntos que requieren «{n}»", "No se recibió la fuente: no se evaluaron."])
     comparativo = _hoja_comparativo(wb, previos, hs, fichas, puntos_previos if m.get("version_previa") else set()) \
         if m.get("version_previa") else {}
-    cap.cerrar()
 
     cliente = re.sub(r"[^A-Z0-9]+", "_", nube.cfg.cliente_nombre.upper()).strip("_")
     nombre_xlsx = f"AUDITORIA_{cliente}_{m['lote']}_{m['version'].upper()}.xlsx"
     salida = dir_tarea / nombre_xlsx
+    nombre_rev = f"REVISION_{cliente}_{m['lote']}_{m['version'].upper()}.xlsx"
+    excel_revision(dir_tarea / nombre_rev, m, casos_img, hs, fichas, cap)
+    cap.cerrar()
 
     csv_io = io.StringIO()
     w = csv.writer(csv_io)
@@ -695,7 +845,7 @@ def ejecutar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
         "folios": n_folios, "archivos": len(m["archivos"]), "archivos_con_hallazgo": len(por_archivo),
         "hallazgos": len(hs), "filas_hallazgos": filas, "masivos": len(masivos), "imagenes": n_img,
         "descartados": len(descartados), "errores_modelo": len(errores), "pendientes_ia": len(pendientes),
-        "omitidos_capa1": sum(omitidos.values()),
+        "omitidos_capa1": sum(omitidos.values()), "por_revisar": len(casos_img),
         "capturas": cap.total, "comparativo": comparativo,
         "por_punto": dict(collections.Counter(str(h["punto"]) for h in hs)),
         "perfil": P().ref, "perfil_puntos": sorted(P().puntos),
@@ -705,6 +855,7 @@ def ejecutar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
     wb.save(salida)
     claves = [
         nube.subir(salida, f"{pref}/consolidado/{nombre_xlsx}"),
+        nube.subir(dir_tarea / nombre_rev, f"{pref}/consolidado/{nombre_rev}"),
         nube.escribir_bytes(f"{pref}/consolidado/hallazgos.jsonl",
                             "".join(json.dumps(h, ensure_ascii=False) + "\n" for h in hs).encode("utf-8")),
         nube.escribir_bytes(f"{pref}/consolidado/MASIVOS_DETALLE.csv", csv_io.getvalue().encode("utf-8-sig"),

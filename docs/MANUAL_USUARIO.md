@@ -192,6 +192,24 @@ python oficina.py estado --cliente ases --lote S4 --version v02
 | **COMPARATIVO** | Desde la versión 2: qué se **corrigió**, qué **persiste**, qué es **nuevo** y qué cambió de lugar. Si dice **NUEVO (catálogo)**, el hallazgo aparece porque se actualizó el catálogo, no porque el documento empeoró. |
 | **INFO** | Con qué catálogo y versión se auditó. |
 
+### Excel de revisión (para la revisora)
+
+Junto al Excel oficial llega `REVISION_<CLIENTE>_<LOTE>_<VERSIÓN>.xlsx`. Es
+editable y no modifica el oficial. Solo se editan las celdas amarillas.
+
+| Hoja | Para qué |
+|---|---|
+| **INSTRUCCIONES** | Cómo llenarlo. |
+| **POR REVISAR** | Casos que el sistema no puede decidir solo: imágenes repetidas, firmas repetidas dentro de un documento y firmas encimadas. Muestra las dos imágenes lado a lado. En **DICTAMEN** se elige *Es error* o *No es error*. |
+| **NUEVOS** | Para anotar errores que el sistema no detectó: se elige el archivo y el punto del catálogo en listas, y se escribe la página, qué está mal y qué corregir. El folio se llena solo. |
+
+**Cómo se revisan las imágenes repetidas:** se compara cada imagen contra
+todas las del lote (cualquier proveedor, folio o documento, incluso dentro del
+mismo documento) y se reconoce aunque esté en otro tamaño. No cuentan la
+portada ni los logos del encabezado o pie. La misma firma en distintos
+documentos es normal y no se marca; sí se marca si se repite dentro de un
+mismo documento o si dos firmas se enciman.
+
 **Colores:**
 
 - **Fila azul claro:** el archivo tiene al menos un error masivo.
