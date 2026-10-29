@@ -181,14 +181,28 @@ class Nube:
         )["Attributes"]
         return {"total": int(r.get("total", {}).get("N", "0")), "hechas": int(r["hechas"]["N"])}
 
-    def etapa_definir(self, lote: str, version: str, etapa: str, total: int, siguiente: Dict[str, Any]) -> None:
-        self.ddb.put_item(TableName=self.cfg.tabla, Item={
+    def etapa_definir(self, lote: str, version: str, etapa: str, total: int, siguiente: Dict[str, Any],
+                      corrida: Optional[str] = None) -> bool:
+        """Define (o reinicia) una etapa. Con `corrida`, el reintento de la misma corrida no la
+        reinicia: así no se pierde lo que ya contaron las tareas que terminaron. True si la escribió."""
+        item = {
             **self._k("ETAPA", f"{lote}#{version}#{etapa}"),
             "total": {"N": str(total)}, "hechas": {"N": "0"},
             "siguiente": {"S": json.dumps(siguiente, ensure_ascii=False)},
             "creado": {"S": _ahora()},
             "expira": {"N": str(int(time.time()) + 90 * 86400)},
-        })
+        }
+        if corrida is None:
+            self.ddb.put_item(TableName=self.cfg.tabla, Item=item)
+            return True
+        item["corrida"] = {"S": corrida}
+        try:
+            self.ddb.put_item(TableName=self.cfg.tabla, Item=item,
+                              ConditionExpression="attribute_not_exists(pk) OR corrida <> :c",
+                              ExpressionAttributeValues={":c": {"S": corrida}})
+            return True
+        except self.ddb.exceptions.ConditionalCheckFailedException:
+            return False
 
     def etapa_siguiente(self, lote: str, version: str, etapa: str) -> Optional[Dict[str, Any]]:
         r = self.ddb.get_item(TableName=self.cfg.tabla, Key=self._k("ETAPA", f"{lote}#{version}#{etapa}"))
@@ -238,6 +252,10 @@ class Nube:
             "tarea_recoger": {"S": json.dumps(tarea_recoger, ensure_ascii=False)},
             "creado": {"S": _ahora()}, "expira": {"N": str(int(time.time()) + 60 * 86400)},
         })
+
+    def job_obtener(self, nombre: str) -> Optional[Dict[str, Any]]:
+        r = self.ddb.get_item(TableName=self.cfg.tabla, Key=self._k("JOB", nombre))
+        return r.get("Item")
 
     def job_marcar(self, nombre: str, estado: str) -> None:
         self.ddb.update_item(TableName=self.cfg.tabla, Key=self._k("JOB", nombre),

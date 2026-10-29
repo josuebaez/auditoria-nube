@@ -347,6 +347,14 @@ Simula AWS completo en la PC y recorre dos versiones de un lote: publicar
 catálogos, subir, primera revisión con el Motor real, segunda revisión con una
 IA simulada, Excel y comparativo. No gasta nada.
 
+Prueba de reintentos (no necesita el Motor): comprueba que, si una máquina se
+cae a media tarea, al reintentar no se manda ni se cobra dos veces a la IA.
+
+```bash
+pip install pytest "moto[s3,dynamodb]" -r worker/requirements.txt
+python -m pytest pruebas/prueba_reintento_enviar.py -v
+```
+
 También conviene correr, después de cambiar algo en `infra/`:
 
 ```bash

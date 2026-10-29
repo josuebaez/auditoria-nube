@@ -19,9 +19,9 @@ from __future__ import annotations
 
 import base64
 import gzip
+import hashlib
 import json
 import re
-import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -56,9 +56,31 @@ def _pref_bedrock(m: Dict[str, Any], carpeta: str) -> str:
     return f"bedrock/{carpeta}/{m['lote']}/{m['version']}"
 
 
-def _nombre_job(cliente: str, lote: str, version: str, n: int) -> str:
-    base = f"aud-{cliente}-{lote}-{version}-{n:03d}-{int(time.time()) % 100000}"
-    return re.sub(r"[^a-zA-Z0-9\-]", "-", base)[:63]
+def _nombre_job(cliente: str, lote: str, version: str, corrida: str, n: int) -> str:
+    """Nombre fijo por corrida (task_id de capa2_enviar) y trozo: si `enviar` se reintenta,
+    vuelve a calcular los mismos nombres y reconoce los trabajos que ya creó."""
+    fin = f"-{hashlib.sha256(corrida.encode()).hexdigest()[:8]}-{n:03d}"
+    base = re.sub(r"-+", "-", re.sub(r"[^a-zA-Z0-9\-]", "-", f"aud-{cliente}-{lote}-{version}"))
+    return base[:63 - len(fin)].rstrip("-") + fin
+
+
+def _crear_job(nube: Nube, nombre: str, key_in: str, salida: str, lote: str) -> str:
+    """Crea el trabajo por lotes una sola vez. Si la tarea murió entre crearlo en Bedrock y
+    registrarlo en la tabla, el reintento lo encuentra por nombre en vez de crear otro (y cobrar
+    otra vez). clientRequestToken cubre además dos intentos simultáneos."""
+    r = nube.bedrock.list_model_invocation_jobs(nameContains=nombre)
+    for j in r.get("invocationJobSummaries", []):
+        if j.get("jobName") == nombre:
+            return j["jobArn"]
+    return nube.bedrock.create_model_invocation_job(
+        jobName=nombre, roleArn=nube.cfg.bedrock_rol_arn, modelId=nube.cfg.modelo_id,
+        clientRequestToken=nombre,
+        inputDataConfig={"s3InputDataConfig": {"s3Uri": f"s3://{nube.cfg.bucket}/{key_in}",
+                                               "s3InputFormat": "JSONL"}},
+        outputDataConfig={"s3OutputDataConfig": {"s3Uri": f"s3://{nube.cfg.bucket}/{salida}"}},
+        timeoutDurationInHours=72,
+        tags=[{"key": "Cliente", "value": nube.cfg.cliente}, {"key": "Lote", "value": lote[:200]}],
+    )["jobArn"]
 
 
 def _avanzar_etapa(nube: Nube, m: Dict[str, Any], etapa: str) -> Optional[Dict[str, Any]]:
@@ -215,24 +237,32 @@ def _mapas(nube: Nube, m: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
 def enviar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, Any]:
     from .paquete import leer_manifiesto  # evita bajar PDF: aquí no se necesitan
     m = leer_manifiesto(nube, tarea["manifiesto"])
+    corrida = tarea["task_id"]
     mapa = _mapas(nube, m)
     entradas = [o["Key"] for o in nube.listar(f"{_pref_bedrock(m, 'entrada')}/") if o["Key"].endswith(".jsonl")]
     total = len(mapa)
     if not total:
-        nube.etapa_definir(m["lote"], m["version"], "capa2_recoger", 0, {})
+        nube.etapa_definir(m["lote"], m["version"], "capa2_recoger", 0, {}, corrida=corrida)
         sig = _encolar_consolidar(nube, m, tarea)
         return {"salidas": [], "metricas": {"registros": 0}, "siguiente": sig}
 
     tok_est = sum(v["tokens_estimados"] for v in mapa.values())
     lotes = total >= nube.cfg.bedrock_min
     est = costo_usd(nube.cfg.precios, tok_est, total * 1200, 0, lotes)
-    gasto = nube.gasto()
-    if nube.cfg.limite_mensual and gasto["mes"] + est > nube.cfg.limite_mensual:
-        raise CorteGasto(f"gasto del mes USD {gasto['mes']:.2f} + estimado USD {est:.2f} "
-                         f"supera el límite USD {nube.cfg.limite_mensual:.2f}")
-    if nube.cfg.limite_diario and gasto["dia"] + est > nube.cfg.limite_diario:
-        raise CorteGasto(f"gasto del día USD {gasto['dia']:.2f} + estimado USD {est:.2f} "
-                         f"supera el límite diario USD {nube.cfg.limite_diario:.2f}")
+    # Si es un reintento de una corrida que ya mandó algo a Claude, el gasto ya se autorizó:
+    # volver a revisarlo dejaría la corrida a medias (unos trabajos enviados, otros no).
+    if lotes:
+        ya_autorizada = nube.job_obtener(_nombre_job(nube.cfg.cliente, m["lote"], m["version"], corrida, 0)) is not None
+    else:
+        ya_autorizada = nube.existe(_salida_bajo_demanda(nube, m, corrida))
+    if not ya_autorizada:
+        gasto = nube.gasto()
+        if nube.cfg.limite_mensual and gasto["mes"] + est > nube.cfg.limite_mensual:
+            raise CorteGasto(f"gasto del mes USD {gasto['mes']:.2f} + estimado USD {est:.2f} "
+                             f"supera el límite USD {nube.cfg.limite_mensual:.2f}")
+        if nube.cfg.limite_diario and gasto["dia"] + est > nube.cfg.limite_diario:
+            raise CorteGasto(f"gasto del día USD {gasto['dia']:.2f} + estimado USD {est:.2f} "
+                             f"supera el límite diario USD {nube.cfg.limite_diario:.2f}")
 
     dir_tarea.mkdir(parents=True, exist_ok=True)
     if not lotes:
@@ -257,32 +287,31 @@ def enviar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, Any]
     if actual:
         actual.close()
 
-    nombres = []
+    nombres, ya_enviados = [], 0
     tarea_consolidar = _tarea_consolidar(m, tarea)
-    nube.etapa_definir(m["lote"], m["version"], "capa2_recoger", len(trozos), tarea_consolidar)
+    nube.etapa_definir(m["lote"], m["version"], "capa2_recoger", len(trozos), tarea_consolidar, corrida=corrida)
     for i, trozo in enumerate(trozos):
-        nombre = _nombre_job(nube.cfg.cliente, m["lote"], m["version"], i)
+        nombre = _nombre_job(nube.cfg.cliente, m["lote"], m["version"], corrida, i)
+        nombres.append(nombre)
+        if (nube.job_obtener(nombre) or {}).get("arn"):  # lo envió un intento anterior
+            ya_enviados += 1
+            trozo.unlink()
+            continue
         key_in = f"{_pref_bedrock(m, 'jobs')}/{nombre}/entrada.jsonl"
         nube.subir(trozo, key_in, "application/x-ndjson")
         salida = f"{_pref_bedrock(m, 'salida')}/{nombre}/"
         n_reg = sum(1 for _ in trozo.open("rb"))
-        r = nube.bedrock.create_model_invocation_job(
-            jobName=nombre, roleArn=nube.cfg.bedrock_rol_arn, modelId=nube.cfg.modelo_id,
-            inputDataConfig={"s3InputDataConfig": {"s3Uri": f"s3://{nube.cfg.bucket}/{key_in}",
-                                                   "s3InputFormat": "JSONL"}},
-            outputDataConfig={"s3OutputDataConfig": {"s3Uri": f"s3://{nube.cfg.bucket}/{salida}"}},
-            timeoutDurationInHours=72,
-            tags=[{"key": "Cliente", "value": nube.cfg.cliente}, {"key": "Lote", "value": m["lote"][:200]}],
-        )
+        arn = _crear_job(nube, nombre, key_in, salida, m["lote"])
         recoger = {"tipo": "capa2_recoger", "task_id": f"recoger-{nombre}", "cliente": nube.cfg.cliente,
                    "lote": m["lote"], "version": m["version"], "manifiesto": tarea["manifiesto"],
                    "job": nombre, "salida": salida, "lotes": True, "perfil": tarea.get("perfil")}
-        nube.job_registrar(nombre, r["jobArn"], recoger, n_reg,
+        nube.job_registrar(nombre, arn, recoger, n_reg,
                            est * n_reg / max(1, total))
-        nombres.append(nombre)
         trozo.unlink()
-    nube.metricas({"RegistrosEnviadosLotes": total})
+    if len(nombres) > ya_enviados:
+        nube.metricas({"RegistrosEnviadosLotes": total})
     return {"salidas": nombres, "metricas": {"registros": total, "trabajos_bedrock": len(nombres),
+                                             "trabajos_ya_enviados": ya_enviados,
                                              "costo_estimado_usd": round(est, 2), "modo": "lotes"}}
 
 
@@ -299,31 +328,39 @@ def _encolar_consolidar(nube: Nube, m: Dict[str, Any], tarea: Dict[str, Any]) ->
     return t
 
 
+def _salida_bajo_demanda(nube: Nube, m: Dict[str, Any], corrida: str) -> str:
+    nombre = _nombre_job(nube.cfg.cliente, m["lote"], m["version"], corrida, 999)
+    return f"{_pref_bedrock(m, 'salida')}/{nombre}/bajo_demanda.jsonl.out"
+
+
 def _bajo_demanda(nube: Nube, m: Dict[str, Any], tarea: Dict[str, Any], entradas: List[str],
                   dir_tarea: Path, total: int) -> Dict[str, Any]:
     """Menos registros que el mínimo de lotes: se llama al modelo directamente."""
-    nombre = _nombre_job(nube.cfg.cliente, m["lote"], m["version"], 999)
+    corrida = tarea["task_id"]
+    nombre = _nombre_job(nube.cfg.cliente, m["lote"], m["version"], corrida, 999)
     salida = f"{_pref_bedrock(m, 'salida')}/{nombre}/"
-    lineas: List[str] = []
-    for key in entradas:
-        lineas += [x for x in nube.s3.get_object(Bucket=nube.cfg.bucket, Key=key)["Body"].read()
-                   .decode("utf-8").splitlines() if x.strip()]
+    key_out = _salida_bajo_demanda(nube, m, corrida)
+    if not nube.existe(key_out):  # si un intento anterior ya guardó las respuestas, no se vuelve a pagar
+        lineas: List[str] = []
+        for key in entradas:
+            lineas += [x for x in nube.s3.get_object(Bucket=nube.cfg.bucket, Key=key)["Body"].read()
+                       .decode("utf-8").splitlines() if x.strip()]
 
-    def _uno(linea: str) -> str:
-        reg = json.loads(linea)
-        try:
-            r = nube.bedrock_rt.invoke_model(modelId=nube.cfg.modelo_id, body=json.dumps(reg["modelInput"]),
-                                             contentType="application/json", accept="application/json")
-            return json.dumps({"recordId": reg["recordId"], "modelOutput": json.loads(r["body"].read())},
-                              ensure_ascii=False)
-        except Exception as e:  # noqa: BLE001
-            return json.dumps({"recordId": reg["recordId"], "error": {"errorMessage": str(e)}}, ensure_ascii=False)
+        def _uno(linea: str) -> str:
+            reg = json.loads(linea)
+            try:
+                r = nube.bedrock_rt.invoke_model(modelId=nube.cfg.modelo_id, body=json.dumps(reg["modelInput"]),
+                                                 contentType="application/json", accept="application/json")
+                return json.dumps({"recordId": reg["recordId"], "modelOutput": json.loads(r["body"].read())},
+                                  ensure_ascii=False)
+            except Exception as e:  # noqa: BLE001
+                return json.dumps({"recordId": reg["recordId"], "error": {"errorMessage": str(e)}},
+                                  ensure_ascii=False)
 
-    with ThreadPoolExecutor(max_workers=4) as ex:
-        resultados = list(ex.map(_uno, lineas))
-    nube.escribir_bytes(f"{salida}bajo_demanda.jsonl.out", ("\n".join(resultados) + "\n").encode("utf-8"),
-                        "application/x-ndjson")
-    nube.etapa_definir(m["lote"], m["version"], "capa2_recoger", 1, _tarea_consolidar(m, tarea))
+        with ThreadPoolExecutor(max_workers=4) as ex:
+            resultados = list(ex.map(_uno, lineas))
+        nube.escribir_bytes(key_out, ("\n".join(resultados) + "\n").encode("utf-8"), "application/x-ndjson")
+    nube.etapa_definir(m["lote"], m["version"], "capa2_recoger", 1, _tarea_consolidar(m, tarea), corrida=corrida)
     rec = recoger(nube, {"tipo": "capa2_recoger", "task_id": f"recoger-{nombre}", "lote": m["lote"],
                          "version": m["version"], "manifiesto": tarea["manifiesto"], "job": nombre,
                          "salida": salida, "lotes": False, "registrado": False}, dir_tarea)
