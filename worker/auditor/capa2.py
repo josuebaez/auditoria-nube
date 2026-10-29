@@ -154,6 +154,9 @@ def preparar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
     # {archivo: {página: digest}}: si la IA no analiza el archivo, sus imágenes se vuelven a mandar.
     digests_nuevos: Dict[str, Dict[str, str]] = {}
     omitidas: List[Dict[str, Any]] = []  # páginas que no se mandan porque ya se revisaron
+    # Bitácora de visualizaciones (prueba de render que pide el catálogo): por documento, qué páginas
+    # con imagen o diagrama se mandaron, cuáles ya estaban revisadas y cuáles no se revisaron (tope).
+    bitacora: Dict[str, Dict[str, Any]] = {}
     paginas_render = 0
 
     for nombre, ruta in sorted(paq.pdfs.items()):
@@ -165,6 +168,7 @@ def preparar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
                            "defecto": "PDF ilegible", "cita": "", "detectado": f"El PDF no abre: {e}",
                            "contraste": "Apertura del archivo", "porque": "Un PDF ilegible no sustenta nada.",
                            "accion": "Regenerar el PDF dañado."})
+            bitacora[nombre] = {"ilegible": True}
             continue
         nube.escribir_bytes(f"{_pref_bedrock(m, 'textos')}/{info['sha256']}.json.gz",
                             gzip.compress(json.dumps(doc.dict(), ensure_ascii=False).encode("utf-8")),
@@ -180,6 +184,7 @@ def preparar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
         rid = f"{info['sha256'][:24]}"
         if rid in mapa:  # copia exacta de otro documento (otro folio): la IA lo revisa una sola vez
             mapa[rid].setdefault("copias", []).append(nombre)
+            bitacora[nombre] = {"copia_de": mapa[rid]["archivo"]}
             continue
         contexto_fuentes, con_fuentes = "", []
         for fnombre, fuente in fuentes.items():
@@ -209,6 +214,10 @@ def preparar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
                 if len(imagenes) >= int(cfg_r["max_paginas_por_pdf"]):
                     break
         paginas_render += len(imagenes)
+        enviadas = [n for n, _ in imagenes]
+        ya_revisadas = [o["pagina"] for o in omitidas if o["archivo"] == nombre]
+        bitacora[nombre] = {"visuales": visuales, "enviadas": enviadas, "ya_revisadas": ya_revisadas,
+                            "sin_revisar_por_tope": [p for p in visuales if p not in enviadas and p not in ya_revisadas]}
 
         texto = doc.texto_limpio(max_chars)
         datos_espejo = "\n".join(f"- {k}: {v}" for k, v in ficha.items() if v)
@@ -251,6 +260,7 @@ def preparar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
     nube.escribir_json(f"{pref_r}/capa2/digests/{tid}.json", digests_nuevos)
     nube.escribir_json(f"{pref_r}/capa2/visuales_omitidas/{tid}.json", omitidas)
     nube.escribir_json(f"{pref_r}/capa2/imagenes/{tid}.json", inventarios)
+    nube.escribir_json(f"{pref_r}/capa2/bitacora/{tid}.json", bitacora)
     # Qué documentos pasaron por la segunda revisión en esta versión (los lee consolidar).
     nube.escribir_json(f"{pref_r}/capa2/archivos/{tid}.json", sorted(paq.pdfs))
 

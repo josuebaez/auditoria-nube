@@ -172,21 +172,58 @@ def capa1_vigente(nube: Nube, m: Dict[str, Any], nombres: Dict[str, str]) -> Lis
     return crudos
 
 
-def imagenes_vigentes(nube: Nube, m: Dict[str, Any]) -> Dict[str, List[Dict[str, Any]]]:
-    """Inventario de imágenes de cada documento: el de esta versión o, si el documento no cambió,
-    el de la versión más reciente que lo tenga (así se compara contra todo el lote aunque en esta
-    versión solo se haya preparado lo que cambió)."""
+def _vigente(nube: Nube, m: Dict[str, Any], carpeta: str) -> Dict[str, Any]:
+    """Lo que la segunda revisión guardó por documento en capa2/<carpeta>/: el de esta versión o,
+    si el documento no cambió, el de la versión más reciente que lo tenga (en esta versión puede
+    haberse preparado solo lo que cambió)."""
     faltan = set(m["archivos"])
-    inv: Dict[str, List[Dict[str, Any]]] = {}
+    out: Dict[str, Any] = {}
     for version, man in _cadena(nube, m):
-        for o in nube.listar(f"resultados/{m['lote']}/{version}/capa2/imagenes/"):
-            for a, items in nube.leer_json(o["Key"]).items():
+        for o in nube.listar(f"resultados/{m['lote']}/{version}/capa2/{carpeta}/"):
+            for a, datos in nube.leer_json(o["Key"]).items():
                 if a in faltan:
-                    inv[a] = items
-        faltan -= set(inv) | set(man.get("cambiados") or [])
+                    out[a] = datos
+        faltan -= set(out) | set(man.get("cambiados") or [])
         if not faltan:
             break
-    return inv
+    return out
+
+
+def imagenes_vigentes(nube: Nube, m: Dict[str, Any]) -> Dict[str, List[Dict[str, Any]]]:
+    """Inventario de imágenes de cada documento, para comparar contra todo el lote."""
+    return _vigente(nube, m, "imagenes")
+
+
+def bitacora_visualizaciones(m: Dict[str, Any], bit: Dict[str, Dict[str, Any]], pendientes: List[str],
+                             tope: int) -> List[Dict[str, Any]]:
+    """BITACORA_VISUALIZACIONES.json: una entrada por documento con las páginas con imagen o
+    diagrama (las de revisión visual obligatoria) y si se revisaron como imagen (generada) o por qué no."""
+    out = []
+    for a in sorted(m["archivos"]):
+        b, e = bit.get(a), {"archivo": a}
+        if a in pendientes:
+            e.update(generada=False, motivo="La IA no alcanzó a analizar el documento; se revisará en la siguiente versión.")
+        elif b is None:
+            e.update(generada=False, motivo="El documento no pasó por la segunda revisión.")
+        elif b.get("ilegible"):
+            e.update(generada=False, motivo="PDF ilegible (pto 16).")
+        elif b.get("copia_de"):
+            e.update(generada=True, motivo=f"Copia exacta de «{b['copia_de']}»: se usó su revisión.")
+        else:
+            paginas = []
+            for p in b.get("visuales", []):
+                if p in b.get("enviadas", []):
+                    paginas.append({"pagina": p, "generada": True, "motivo": "Revisada como imagen."})
+                elif p in b.get("ya_revisadas", []):
+                    paginas.append({"pagina": p, "generada": True,
+                                    "motivo": "Sin cambios: revisada como imagen en una versión anterior."})
+                else:
+                    paginas.append({"pagina": p, "generada": False,
+                                    "motivo": f"No revisada: tope de {tope} páginas con imagen por documento."})
+            e.update(generada=all(x["generada"] for x in paginas), paginas=paginas,
+                     motivo="" if paginas else "Sin páginas con imagen o diagrama.")
+        out.append(e)
+    return out
 
 
 # ------------------------------------------------------------------ punto 33
@@ -564,7 +601,7 @@ def excel_revision(ruta: Path, m: Dict[str, Any], casos: List[Dict[str, Any]], h
         o = c["coincide"][0]
         nombre_punto = P().puntos.get(h["punto"], {}).get("nombre", "")
         valores = [c["id"], fichas.get(c["archivo"], {}).get("folio", ""), c["archivo"], c["pagina"],
-                   f"{h['punto']} · {nombre_punto}", h["detectado"].replace(" (Por confirmar en el Excel de revisión.)", ""),
+                   f"{h['punto']} · {nombre_punto}", h["detectado"],
                    None, f"{o['archivo']} (pág. {o['pagina']})", None, None, None]
         for col, v in enumerate(valores, 1):
             _celda(ws, fila, col, v)
@@ -825,6 +862,14 @@ def ejecutar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
         if not f.hay_datos:
             pts = ", ".join(str(x) for x in P().puntos_que_requieren(n))
             ws_c.append([pts, "(todos)", f"Puntos que requieren «{n}»", "No se recibió la fuente: no se evaluaron."])
+    tope = int(P().get("render", {}).get("max_paginas_por_pdf", 3))
+    bitacora = bitacora_visualizaciones(m, _vigente(nube, m, "bitacora"), pendientes, tope)
+    sin_render = [(e["archivo"], p["pagina"]) for e in bitacora for p in e.get("paginas", []) if not p["generada"]]
+    if sin_render:  # la revisión visual es obligatoria: si el tope dejó páginas fuera, se dice
+        ws_c.append([", ".join(str(x) for x in P().puntos_visuales), f"({len({a for a, _ in sin_render})} archivos)",
+                     f"{len(sin_render)} páginas con imagen o diagrama sin revisión visual",
+                     f"Quedaron fuera por el tope de {tope} páginas con imagen por documento "
+                     f"(render.max_paginas_por_pdf). Detalle en BITACORA_VISUALIZACIONES.json."])
     comparativo = _hoja_comparativo(wb, previos, hs, fichas, puntos_previos if m.get("version_previa") else set()) \
         if m.get("version_previa") else {}
 
@@ -846,6 +891,7 @@ def ejecutar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
         "hallazgos": len(hs), "filas_hallazgos": filas, "masivos": len(masivos), "imagenes": n_img,
         "descartados": len(descartados), "errores_modelo": len(errores), "pendientes_ia": len(pendientes),
         "omitidos_capa1": sum(omitidos.values()), "por_revisar": len(casos_img),
+        "paginas_sin_revision_visual": len(sin_render),
         "capturas": cap.total, "comparativo": comparativo,
         "por_punto": dict(collections.Counter(str(h["punto"]) for h in hs)),
         "perfil": P().ref, "perfil_puntos": sorted(P().puntos),
@@ -856,6 +902,7 @@ def ejecutar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
     claves = [
         nube.subir(salida, f"{pref}/consolidado/{nombre_xlsx}"),
         nube.subir(dir_tarea / nombre_rev, f"{pref}/consolidado/{nombre_rev}"),
+        nube.escribir_json(f"{pref}/consolidado/BITACORA_VISUALIZACIONES.json", bitacora),
         nube.escribir_bytes(f"{pref}/consolidado/hallazgos.jsonl",
                             "".join(json.dumps(h, ensure_ascii=False) + "\n" for h in hs).encode("utf-8")),
         nube.escribir_bytes(f"{pref}/consolidado/MASIVOS_DETALLE.csv", csv_io.getvalue().encode("utf-8-sig"),

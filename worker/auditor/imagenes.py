@@ -197,8 +197,10 @@ def a_hallazgo(c: Dict[str, Any], cfg: Dict[str, Any]) -> Dict[str, Any]:
     if c["tipo"] == "imagen_repetida":
         punto, defecto = cfg["punto"], "imagen repetida"
         detectado = f"La imagen de la página {pag} también aparece {_donde(c, o)}."
-        porque = "Una imagen repetida no demuestra el servicio propio de este documento."
-        accion = f"Sustituir la imagen de la pág. {pag} por una propia de este servicio."
+        porque = "Pto 20 (a): una imagen repetida no demuestra el servicio propio de este documento."
+        # Hoja IMÁGENES: se describe qué debe mostrar la imagen correcta, sin el término literal del CFDI.
+        accion = (f"Colocar en la pág. {pag} una imagen propia que muestre el bien o servicio realmente "
+                  f"prestado en este folio. No reutilizar la imagen que también aparece {_donde(c, o)}.")
     elif c["tipo"] == "firma_repetida":
         punto, defecto = cfg["punto_firma_repetida"], "firma repetida en el documento"
         detectado = f"La firma de la página {pag} se repite {_donde(c, o)}."
@@ -209,7 +211,8 @@ def a_hallazgo(c: Dict[str, Any], cfg: Dict[str, Any]) -> Dict[str, Any]:
         detectado = f"Dos firmas se enciman en la página {pag}."
         porque = "Firmas encimadas no se leen y se ven mal armadas."
         accion = f"Separar las firmas de la pág. {pag} para que cada una quede en su espacio."
+    # Control de falsos positivos: qué (detectado), archivo, página, contra qué dato (la otra imagen) y por qué.
+    contraste = f"Imagen {_donde(c, o)}, comparada por huella (exacta o por parecido)."
     return {"origen": "imagenes", "punto": int(punto), "archivo": c["archivo"], "pagina": pag, "bbox": c["bbox"],
-            "defecto": defecto, "cita": "", "detectado": detectado + " (Por confirmar en el Excel de revisión.)",
-            "contraste": "Huella de cada imagen comparada con todas las del lote.", "porque": porque,
+            "defecto": defecto, "cita": "", "detectado": detectado, "contraste": contraste, "porque": porque,
             "accion": accion, "id_revision": c["id"]}

@@ -133,10 +133,21 @@ diminutas. Una imagen se considera firma si cerca tiene palabras como
 "Firma", "Responsable", "Elaboró", etc. Todo se ajusta en el perfil, en la
 sección `imagenes_repetidas`.
 
-Los casos salen en el Excel oficial con la nota "por confirmar" y en la hoja
-POR REVISAR del **Excel de revisión** (`consolidado/REVISION_*.xlsx`), donde la
+Los casos salen en el Excel oficial (con las cinco preguntas del control de
+falsos positivos respondidas: la otra imagen es el dato de contraste) y en la
+hoja POR REVISAR del **Excel de revisión** (`consolidado/REVISION_*.xlsx`), donde la
 revisora decide si es error. Ese Excel también tiene la hoja NUEVOS, para
 errores que el sistema no detectó.
+
+### Bitácora de visualizaciones
+
+`consolidado/BITACORA_VISUALIZACIONES.json` es la prueba de revisión visual
+que pide el catálogo. Trae una entrada por documento, con sus páginas con
+imagen o diagrama, `generada: true/false` y el motivo: revisada como imagen,
+sin cambios desde una versión anterior, copia exacta, PDF ilegible, no
+analizado por la IA o fuera del tope de `render.max_paginas_por_pdf`. Si el
+tope deja páginas sin revisar, también se avisa en CONTROL DE FALSOS
+POSITIVOS.
 
 ### Documentos que la IA no alcanzó a analizar
 

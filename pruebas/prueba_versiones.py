@@ -208,6 +208,9 @@ def corrida(tmp_path_factory):
                 criterios.update(json.loads(s3.get_object(Bucket=BUCKET, Key=o["Key"])["Body"].read()))
             return hs, criterios
         out["v02"], out["v03"] = consolidado("v02"), consolidado("v03")
+        out["bitacora"] = {v: json.loads(s3.get_object(Bucket=BUCKET, Key=f"resultados/{LOTE}/{v}/consolidado/"
+                                                       "BITACORA_VISUALIZACIONES.json")["Body"].read())
+                           for v in ("v02", "v03")}
         destino = Path(os.environ.get("PRUEBA_SALIDA") or tmp / "excel")  # para ver los Excel de ejemplo
         destino.mkdir(parents=True, exist_ok=True)
         for o in s3.list_objects_v2(Bucket=BUCKET, Prefix=f"resultados/{LOTE}/")["Contents"]:
@@ -286,6 +289,27 @@ def test_imagenes_se_comparan_contra_todo_el_lote_en_versiones_siguientes(corrid
     # En la v03 solo se preparó el 103; el resto del lote se compara con su inventario anterior.
     hs, _ = corrida["v03"]
     assert {a for a, p in _casos(hs) if p == 20} == {nombre(2), nombre(4), nombre(5)}
+
+
+def test_bitacora_de_visualizaciones(corrida):
+    por_archivo = {e["archivo"]: e for e in corrida["bitacora"]["v02"]}
+    assert set(por_archivo) == {nombre(i) for i in range(1, 6)}
+    assert all(e["generada"] for e in por_archivo.values())           # todas las páginas con imagen revisadas
+    # El 105 (copia del 104) quedó en otro grupo de preparación: la copia se detecta al juntar los
+    # envíos (se paga una vez) y su bitácora queda como revisada.
+    assert por_archivo[nombre(5)]["generada"]
+    v03 = {e["archivo"]: e for e in corrida["bitacora"]["v03"]}
+    pag2 = next(p for p in v03[nombre(3)]["paginas"] if p["pagina"] == 2)
+    assert pag2["generada"] and "versión anterior" in pag2["motivo"]  # la foto sin cambios ya estaba revisada
+
+
+def test_bitacora_avisa_paginas_fuera_del_tope():
+    from auditor.consolidar import bitacora_visualizaciones
+    m = {"archivos": {"a.pdf": {}}}
+    bit = {"a.pdf": {"visuales": [2, 3, 4, 5], "enviadas": [2, 3, 4], "ya_revisadas": []}}
+    e = bitacora_visualizaciones(m, bit, [], tope=3)[0]
+    assert e["generada"] is False
+    assert [p["pagina"] for p in e["paginas"] if not p["generada"]] == [5]
 
 
 def test_excel_de_revision(corrida):
