@@ -188,7 +188,7 @@ python oficina.py estado --cliente ases --lote S4 --version v02
 | **IMÁGENES** | Problemas con fotografías o imágenes (punto 20). No se repiten en HALLAZGOS. |
 | **MASIVOS** | Errores que se repiten en 4 o más archivos de un mismo proveedor. Conviene corregirlos de una sola vez. |
 | **FOLIOS** | Todos los folios del lote, si son de bienes, servicios o mixtos, y cuántos hallazgos tiene cada uno. |
-| **CONTROL DE FALSOS POSITIVOS** | Lo que se descartó y por qué. Sirve para confirmar que no se omitió nada. |
+| **CONTROL DE FALSOS POSITIVOS** | Lo que se descartó y por qué. Sirve para confirmar que no se omitió nada. Aquí también aparecen los documentos que la IA **no alcanzó a analizar** (ver sección 7). |
 | **COMPARATIVO** | Desde la versión 2: qué se **corrigió**, qué **persiste**, qué es **nuevo** y qué cambió de lugar. Si dice **NUEVO (catálogo)**, el hallazgo aparece porque se actualizó el catálogo, no porque el documento empeoró. |
 | **INFO** | Con qué catálogo y versión se auditó. |
 
@@ -209,6 +209,7 @@ python oficina.py estado --cliente ases --lote S4 --version v02
 | **rechazada** | La tarea no se puede hacer tal como está. El motivo viene en el mensaje. | Lee el motivo. Lo más común: *"versión del Motor distinta"*, que significa que el Motor de la oficina y el de la nube no son iguales. Avisa a soporte técnico. |
 | **pausada_por_gasto** | El cliente llegó a su límite de gasto. | Avisa al responsable. Cuando autorice, reanuda la tarea con `python oficina.py reanudar --cliente ases --task-id <id>`. |
 | **error** con *"se reintentará"* | Falló algo pasajero. | Nada; el sistema lo vuelve a intentar solo. |
+| En el Excel: **"No analizado por la IA"** | La IA no alcanzó a revisar ese documento (estaba saturada, tardó demasiado o su respuesta llegó incompleta). | Nada. Al pedir la segunda revisión de la siguiente versión, ese documento se incluye solo, aunque no se haya modificado. Mientras no se revise, sigue apareciendo como pendiente; nunca aparece como limpio. |
 | Tareas en **fallidas** | Se intentó varias veces y no funcionó. | Revisa con `python oficina.py fallidas --cliente ases`. Si ya se resolvió la causa, agrega `--reintentar`. |
 | Correo de **alerta** de AWS | Algo necesita atención (gasto, tareas atoradas, resultados sin leer). | Abre el monitor y revisa la sección de alertas. |
 | Correo de *"resultados esperando más de 1 hora"* | La computadora de la oficina o el asistente no están recogiendo resultados. | Verifica que la PC esté encendida y corre `python oficina.py resultados`. |
@@ -254,6 +255,16 @@ el catálogo de auditoría.
 Cada hallazgo debe traer una cita textual del documento, y el sistema
 comprueba que esa cita exista en el PDF. Si no existe, el hallazgo se descarta
 y queda anotado en CONTROL DE FALSOS POSITIVOS.
+
+**¿Por qué la IA no vuelve a intentar sola un documento que no alcanzó a analizar?**
+Para no gastar de más. Queda anotado en el Excel y se revisa en la siguiente
+versión; así solo se paga una vez más por ese documento.
+
+**¿Pido la segunda revisión con `--archivos todos` o sin esa opción?**
+La primera vez que un lote pasa por la segunda revisión, con `todos`. Si el
+mismo lote vuelve a pasar en una versión posterior, **sin** esa opción: así
+solo se revisan (y se pagan) los documentos que cambiaron y los que quedaron
+pendientes. Con `todos` se vuelve a pagar por todos.
 
 **¿Qué pasa si se apaga la computadora de la oficina?**
 La nube sigue trabajando. Los resultados esperan hasta 14 días a que la

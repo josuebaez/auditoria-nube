@@ -427,6 +427,26 @@ def _hoja_info(wb, m: Dict[str, Any], nube: Nube, fuentes: Dict[str, Any], resum
         c.font = Font(bold=True)
 
 
+NO_ANALIZADO = "La IA no alcanzó a analizar este documento; se revisará en la siguiente versión."
+
+
+def arrastrar(m: Dict[str, Any], previos: List[Dict[str, Any]], pendientes_prev: List[str],
+              archivos_ia: set) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """Qué se trae de la versión previa para los documentos que no cambiaron.
+
+    - Si el documento no pasó por la segunda revisión en esta versión: todos sus hallazgos previos.
+    - Si sí pasó (p. ej. porque la IA no lo alcanzó a analizar antes, o se encoló con «todos»): solo
+      los de la capa 1, que no se volvió a correr; los de la IA y las reglas ya son nuevos.
+    - Si estaba pendiente de la IA y tampoco se revisó ahora: sigue pendiente (nunca aparece limpio).
+    """
+    sin_cambio = set(m["archivos"]) - set(m.get("cambiados") or [])
+    hs = [{**h, "arrastrado": True} for h in previos
+          if h["archivo"] in sin_cambio and (h["archivo"] not in archivos_ia or h.get("origen") == "capa1")]
+    errores = [{"archivo": a, "error": f"pendiente desde la versión {m['version_previa']}", "arrastrado": True}
+               for a in sorted(set(pendientes_prev) & sin_cambio - archivos_ia)]
+    return hs, errores
+
+
 def _hoja_control(wb, descartados, omitidos_c1: collections.Counter, errores, todos) -> None:
     ws = wb.create_sheet("CONTROL DE FALSOS POSITIVOS")
     _encabezados(ws, ["PUNTO", "ARCHIVO", "CANDIDATO DESCARTADO", "POR QUÉ SE DESCARTA (evidencia)"],
@@ -436,9 +456,9 @@ def _hoja_control(wb, descartados, omitidos_c1: collections.Counter, errores, to
                    "Ajuste 3-oct-2026: ortografía y gramática no se reportan."])
     for d in descartados:
         ws.append([d.get("punto"), d.get("archivo", ""), d.get("candidato", ""), d.get("motivo", "")])
-    for e in errores:
-        ws.append(["—", e.get("archivo", ""), "Sin revisión semántica",
-                   f"Error del modelo; re-auditar este archivo: {str(e.get('error'))[:300]}"])
+    for e in errores:  # el detalle técnico queda en resultados/.../capa2/errores/
+        nota = " (pendiente desde la versión anterior)" if e.get("arrastrado") else ""
+        ws.append(["—", e.get("archivo", ""), "No analizado por la IA", NO_ANALIZADO + nota])
     con_hallazgo = {h["punto"] for h in todos}
     limpios = [str(p) for p in sorted(P().puntos) if p not in con_hallazgo]
     ws.append(["Limpios", "(todos)", ", ".join(limpios), "Puntos revisados sin hallazgos en esta versión."])
@@ -519,6 +539,9 @@ def ejecutar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
         criterios.update(nube.leer_json(o["Key"]))
     for o in nube.listar(f"{pref}/capa2/errores/"):
         errores += nube.leer_json(o["Key"])
+    archivos_ia: set = set()  # los que pasaron por la segunda revisión en esta versión
+    for o in nube.listar(f"{pref}/capa2/archivos/"):
+        archivos_ia.update(nube.leer_json(o["Key"]))
 
     # 2. Arrastrar de la versión previa lo que no se volvió a auditar
     previos: List[Dict[str, Any]] = []
@@ -533,12 +556,19 @@ def ejecutar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
             puntos_previos = set(nube.leer_json(f"{pref_prev}/consolidado/resumen.json").get("perfil_puntos", []))
         except Exception:  # noqa: BLE001
             puntos_previos = set()
+        try:
+            pendientes_prev = nube.leer_json(f"{pref_prev}/consolidado/pendientes_ia.json")
+        except Exception:  # noqa: BLE001
+            pendientes_prev = []
         if m.get("cambiados") is not None:
-            no_auditados = set(m["archivos"]) - set(m["cambiados"])
-            hs += [{**h, "arrastrado": True} for h in previos if h["archivo"] in no_auditados]
+            extra_hs, extra_err = arrastrar(m, previos, pendientes_prev, archivos_ia)
+            hs += extra_hs
+            errores += extra_err
             for o in nube.listar(f"{pref_prev}/capa2/criterios/"):
                 for a, c in nube.leer_json(o["Key"]).items():
                     criterios.setdefault(a, c)
+
+    pendientes = sorted({e.get("archivo") for e in errores if e.get("archivo") in m["archivos"]})
 
     # 3. Enriquecer, punto 33, deduplicar
     fichas = {n: refs.ficha(n, i.get("proveedor", "")) for n, i in m["archivos"].items()}
@@ -600,7 +630,8 @@ def ejecutar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
         "cliente": nube.cfg.cliente, "lote": m["lote"], "version": m["version"],
         "folios": n_folios, "archivos": len(m["archivos"]), "archivos_con_hallazgo": len(por_archivo),
         "hallazgos": len(hs), "filas_hallazgos": filas, "masivos": len(masivos), "imagenes": n_img,
-        "descartados": len(descartados), "errores_modelo": len(errores), "omitidos_capa1": sum(omitidos.values()),
+        "descartados": len(descartados), "errores_modelo": len(errores), "pendientes_ia": len(pendientes),
+        "omitidos_capa1": sum(omitidos.values()),
         "capturas": cap.total, "comparativo": comparativo,
         "por_punto": dict(collections.Counter(str(h["punto"]) for h in hs)),
         "perfil": P().ref, "perfil_puntos": sorted(P().puntos),
@@ -615,6 +646,8 @@ def ejecutar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
         nube.escribir_bytes(f"{pref}/consolidado/MASIVOS_DETALLE.csv", csv_io.getvalue().encode("utf-8-sig"),
                             "text/csv"),
         nube.escribir_json(f"{pref}/consolidado/resumen.json", resumen),
+        # La siguiente versión los vuelve a mandar a la IA aunque no cambien (oficina.py encolar).
+        nube.escribir_json(f"{pref}/consolidado/pendientes_ia.json", pendientes),
     ]
     nube.metricas({"LotesConsolidados": 1, "HallazgosConsolidados": len(hs)})
     return {"salidas": claves, "metricas": resumen}

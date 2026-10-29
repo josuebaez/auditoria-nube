@@ -94,6 +94,13 @@ def _avanzar_etapa(nube: Nube, m: Dict[str, Any], etapa: str, task_id: str) -> O
     return None
 
 
+def _leer_json_o(nube: Nube, key: str, defecto: Any) -> Any:
+    try:
+        return nube.leer_json(key)
+    except Exception:  # noqa: BLE001 - no existe (p. ej. la versión previa no pasó por la capa 2)
+        return defecto
+
+
 def _texto_respuesta(model_output: Dict[str, Any]) -> str:
     return "".join(b.get("text", "") for b in model_output.get("content", []) if b.get("type") == "text")
 
@@ -119,20 +126,29 @@ def preparar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
     fuentes = FU.cargar(perfil, paq.datos)
     pref_r = prefijo_resultados(m)
 
-    # Digests de páginas ya revisadas en la versión previa (solo imágenes nuevas).
+    # Digests de páginas ya revisadas en la versión previa (solo imágenes nuevas). Las de los
+    # documentos que la IA no alcanzó a analizar no cuentan como revisadas.
     vistos: set = set()
     if m.get("version_previa"):
-        for o in nube.listar(f"resultados/{m['lote']}/{m['version_previa']}/capa2/digests/"):
+        pref_prev = f"resultados/{m['lote']}/{m['version_previa']}"
+        pendientes_prev = set(_leer_json_o(nube, f"{pref_prev}/consolidado/pendientes_ia.json", []))
+        for o in nube.listar(f"{pref_prev}/capa2/digests/"):
             try:
-                vistos.update(nube.leer_json(o["Key"]))
+                d = nube.leer_json(o["Key"])
             except Exception:  # noqa: BLE001
-                pass
+                continue
+            if isinstance(d, dict):  # {archivo: [digests]}
+                for archivo, ds in d.items():
+                    if archivo not in pendientes_prev:
+                        vistos.update(ds)
+            else:  # formato anterior: lista sin archivo
+                vistos.update(d)
 
     sis = sistema()
     registros: List[str] = []
     mapa: Dict[str, Dict[str, Any]] = {}
     reglas: List[Dict[str, Any]] = []
-    digests_nuevos: List[str] = []
+    digests_nuevos: Dict[str, List[str]] = {}  # por archivo: si la IA no lo analiza, sus imágenes se vuelven a mandar
     paginas_render = 0
 
     for nombre, ruta in sorted(paq.pdfs.items()):
@@ -172,7 +188,7 @@ def preparar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
                 if d in vistos:
                     continue
                 imagenes.append((n, jpg))
-                digests_nuevos.append(d)
+                digests_nuevos.setdefault(nombre, []).append(d)
                 if len(imagenes) >= int(cfg_r["max_paginas_por_pdf"]):
                     break
         paginas_render += len(imagenes)
@@ -217,6 +233,8 @@ def preparar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
                         "".join(json.dumps(h, ensure_ascii=False) + "\n" for h in reglas).encode("utf-8"),
                         "application/x-ndjson")
     nube.escribir_json(f"{pref_r}/capa2/digests/{tid}.json", digests_nuevos)
+    # Qué documentos pasaron por la segunda revisión en esta versión (los lee consolidar).
+    nube.escribir_json(f"{pref_r}/capa2/archivos/{tid}.json", sorted(paq.pdfs))
 
     siguiente = _avanzar_etapa(nube, m, "capa2_preparar", tid)
     return {"salidas": [f"{_pref_bedrock(m, 'entrada')}/{tid}.jsonl"],
@@ -299,12 +317,15 @@ def enviar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, Any]
             continue
         key_in = f"{_pref_bedrock(m, 'jobs')}/{nombre}/entrada.jsonl"
         nube.subir(trozo, key_in, "application/x-ndjson")
+        # Qué documentos lleva el trabajo: recoger marca como "no analizados" los que no tengan respuesta.
+        key_ids = nube.escribir_json(f"{_pref_bedrock(m, 'jobs')}/{nombre}/ids.json",
+                                     [json.loads(x)["recordId"] for x in trozo.open("rb") if x.strip()])
         salida = f"{_pref_bedrock(m, 'salida')}/{nombre}/"
         n_reg = sum(1 for _ in trozo.open("rb"))
         arn = _crear_job(nube, nombre, key_in, salida, m["lote"])
         recoger = {"tipo": "capa2_recoger", "task_id": f"recoger-{nombre}", "cliente": nube.cfg.cliente,
                    "lote": m["lote"], "version": m["version"], "manifiesto": tarea["manifiesto"],
-                   "job": nombre, "salida": salida, "lotes": True, "perfil": tarea.get("perfil")}
+                   "job": nombre, "salida": salida, "ids": key_ids, "lotes": True, "perfil": tarea.get("perfil")}
         nube.job_registrar(nombre, arn, recoger, n_reg,
                            est * n_reg / max(1, total))
         trozo.unlink()
@@ -432,21 +453,26 @@ def recoger(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, Any
     pref_r = prefijo_resultados(m)
     mapa = _mapas(nube, m)
     lotes = bool(tarea.get("lotes", True))
+    estado = tarea.get("estado_bedrock", "")
     salidas = [o["Key"] for o in nube.listar(tarea["salida"]) if o["Key"].endswith(".jsonl.out")]
-    if not salidas:
-        estado = tarea.get("estado_bedrock", "")
+    # Documentos que llevaba el trabajo: los que no tengan respuesta quedan como "no analizados" en vez
+    # de perderse. Bajo demanda se mandan todos los del mapa.
+    esperados = set(_leer_json_o(nube, tarea["ids"], [])) if tarea.get("ids") else (set() if lotes else set(mapa))
+    if not salidas and not esperados:
         raise PaqueteRechazado(f"el trabajo {tarea['job']} terminó en «{estado}» sin archivos de salida")
 
     hallazgos, descartados, errores = [], [], []
     criterios: Dict[str, str] = {}
     tok_in = tok_out = tok_cache = 0
     textos: Dict[str, Any] = {}
+    respondidos: set = set()
     for key in salidas:
         cuerpo = nube.s3.get_object(Bucket=nube.cfg.bucket, Key=key)["Body"].read().decode("utf-8")
         for linea in cuerpo.splitlines():
             if not linea.strip():
                 continue
             r = json.loads(linea)
+            respondidos.add(r.get("recordId"))
             info = mapa.get(r.get("recordId"), {})
             archivo = info.get("archivo", r.get("recordId"))
             if r.get("error") or "modelOutput" not in r:
@@ -479,6 +505,9 @@ def recoger(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, Any
             for d in datos.get("descartados", []) or []:
                 descartados.append({"origen": "capa2", "archivo": archivo, "punto": d.get("punto"),
                                     "candidato": d.get("candidato", ""), "motivo": d.get("motivo", "")})
+    for rid in sorted(esperados - respondidos):
+        errores.append({"archivo": mapa.get(rid, {}).get("archivo", rid),
+                        "error": f"el trabajo terminó en «{estado or 'desconocido'}» sin respuesta para este documento"})
 
     job = tarea["job"]
     nube.escribir_bytes(f"{pref_r}/capa2/hallazgos/{job}.jsonl",

@@ -31,6 +31,9 @@ Hermes no publica perfiles: eso lo hace una persona después de validarlos.
      clasificar con Claude Code los no reparables. Después `subir` vNN+1 con
      `--version-previa vNN` y `encolar --capa 1` (solo sube y audita lo que cambió).
    - Si la capa 1 está limpia o se llegó al tope de vueltas (3): `encolar --capa 2 --archivos todos`.
+   Si el lote ya pasó por la capa 2 en una versión anterior, encolar la capa 2 **sin**
+   `--archivos todos`: solo van los cambiados y los que la IA no alcanzó a analizar
+   (`pendientes_version_previa` en la salida). Con `todos` se paga otra vez por todos.
 3. La consolidación se encadena sola. Cuando llegue un resultado `tipo=consolidar,
    estado=ok`, el Excel oficial ya está en `<carpeta_resultados>/C/L/vNN/`.
 4. Resultados especiales:

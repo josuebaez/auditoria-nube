@@ -94,6 +94,20 @@ permisos y su propio presupuesto. La máquina que trabaja para un cliente
 Los pasos 6, 7 y 8 se encadenan solos: cuando termina la última tarea de una
 etapa, la máquina deja en la fila la tarea de la siguiente.
 
+### Documentos que la IA no alcanzó a analizar
+
+No se reintentan dentro de la misma versión (para no gastar de más). En cambio:
+
+- Si la IA no responde por un documento, o falla un paquete completo, esos
+  documentos quedan como **"No analizado por la IA"** en el Excel y el lote
+  se termina igual.
+- La lista queda en `resultados/<lote>/<versión>/consolidado/pendientes_ia.json`.
+- Al pedir la segunda revisión de la versión siguiente (sin `--archivos todos`),
+  `oficina.py encolar` suma esos documentos aunque no hayan cambiado.
+- Si por alguna razón no se revisan, el aviso se arrastra: un documento
+  pendiente nunca aparece como limpio.
+- El detalle técnico de cada error queda en `resultados/<lote>/<versión>/capa2/errores/`.
+
 ### La huella del Motor
 
 Cada vez que la oficina sube un paquete, calcula una **huella**: un código
@@ -355,6 +369,14 @@ contara doble, el Excel se armaría antes de que terminaran todas las tareas).
 ```bash
 pip install pytest "moto[s3,dynamodb]" -r worker/requirements.txt
 python -m pytest pruebas/prueba_reintentos.py -v
+```
+
+Prueba de documentos no analizados (tampoco necesita el Motor): comprueba que
+un documento sin respuesta de la IA nunca aparece como limpio, que un paquete
+fallido no detiene el lote y que la siguiente versión lo vuelve a mandar.
+
+```bash
+python -m pytest pruebas/prueba_pendientes.py -v
 ```
 
 También conviene correr, después de cambiar algo en `infra/`:

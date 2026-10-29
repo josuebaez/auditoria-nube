@@ -191,8 +191,12 @@ def cmd_encolar(of: Oficina, a: argparse.Namespace) -> Dict[str, Any]:
                    "opciones": opciones, "perfil": perfil_ref}]
     else:
         nombres = list(m["archivos"])
+        pendientes: List[str] = []
         if a.archivos == "cambiados" or (a.archivos == "auto" and m.get("cambiados") is not None):
             nombres = list(m.get("cambiados") or [])
+            if a.capa == "2":
+                pendientes = _pendientes_ia(of, cli["bucket"], m, nombres)
+                nombres += pendientes
         if not nombres:
             return {"encoladas": 0, "nota": "no hay archivos que auditar (ningún cambio respecto a la versión previa)"}
         # Agrupar por proveedor para que una tarea no mezcle demasiados y sea reanudable.
@@ -225,7 +229,21 @@ def cmd_encolar(of: Oficina, a: argparse.Namespace) -> Dict[str, Any]:
         if r.get("Failed"):
             sys.exit(f"SQS rechazó {len(r['Failed'])} mensajes: {r['Failed'][0]}")
     return {"encoladas": len(tareas), "capa": a.capa, "perfil": perfil_ref, "pdfs": sum(len(t.get("archivos", [])) for t in tareas),
+            "pendientes_version_previa": len(pendientes) if a.capa == "2" else None,
             "primera": tareas[0]["task_id"] if tareas else None}
+
+
+def _pendientes_ia(of: Oficina, bucket: str, m: Dict[str, Any], ya: List[str]) -> List[str]:
+    """Documentos que la IA no alcanzó a analizar en la versión previa y que siguen en esta: se
+    vuelven a mandar aunque no hayan cambiado (si no, el Excel los daría por limpios)."""
+    if not m.get("version_previa"):
+        return []
+    key = f"resultados/{m['lote']}/{m['version_previa']}/consolidado/pendientes_ia.json"
+    try:
+        previos = json.loads(of.c("s3").get_object(Bucket=bucket, Key=key)["Body"].read())
+    except of.c("s3").exceptions.NoSuchKey:
+        return []  # la versión previa no pasó por la segunda revisión, o no tuvo pendientes
+    return sorted(set(previos) & set(m["archivos"]) - set(ya))
 
 
 # -------------------------------------------------------------- resultados
