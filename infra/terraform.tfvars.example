@@ -1,0 +1,43 @@
+# Copiar a terraform.tfvars y ajustar. terraform.tfvars no se sube a git.
+
+proyecto = "auditoria"
+
+# Infraestructura en Querétaro (mx-central-1) o en Virginia (us-east-1).
+# Bedrock puede vivir en otra región si el modelo no está en la primera.
+region         = "us-east-1"
+bedrock_region = "us-east-1"
+
+correos_operacion = ["operacion@ejemplo.com"]
+
+# ID del modelo en Bedrock que admite inferencia por lotes. Confirmarlo en
+# Bedrock > Model catalog > Claude Sonnet 5.5 (o el perfil de inferencia).
+modelo_id = "anthropic.claude-sonnet-5-5"
+
+precios_modelo = {
+  entrada         = 2.0  # USD por millón de tokens
+  salida          = 10.0
+  cache_lectura   = 0.20
+  descuento_lotes = 0.5  # confirmar en la fase 0
+}
+
+clientes = {
+  ases = {
+    nombre             = "ASES MATERIAL"
+    limite_mensual_usd = 6000
+    limite_diario_usd  = 600
+    max_trabajadores   = 12
+    correos_alerta     = []
+    perfil             = "cliente-ases"   # opcional; por omisión "general"
+  }
+  # otro = {
+  #   nombre             = "OTRO CLIENTE"
+  #   limite_mensual_usd = 2000
+  #   limite_diario_usd  = 200
+  #   max_trabajadores   = 6
+  #   correos_alerta     = []
+  # }
+}
+
+# Capacidad total (todos los clientes). 64 vCPU = 16 trabajadores de 4 vCPU.
+max_vcpus_spot         = 64
+max_vcpus_bajo_demanda = 8

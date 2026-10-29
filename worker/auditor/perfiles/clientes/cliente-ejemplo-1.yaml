@@ -1,0 +1,43 @@
+# Plantilla de perfil propio de un cliente.
+#
+# Copiar como  cliente-<clave>-<n>.yaml , cambiar id/version/solo_clientes y
+# dejar SOLO lo que es distinto para ese cliente: todo lo demás se hereda del
+# perfil general. Publicar con:
+#   python oficina/oficina.py perfil publicar --archivo <este archivo> --vigente
+# y en infra/terraform.tfvars poner en el bloque del cliente:  perfil = "cliente-<clave>"
+#
+# «extiende: general» sin versión se fija a la versión VIGENTE del general al
+# publicar. Cuando salga un general nuevo, se publica una versión nueva de este
+# perfil para que lo herede (los lotes ya encolados no cambian).
+
+id: cliente-ejemplo
+version: "1"
+extiende: general
+descripcion: "Catálogo general + criterios propios de CLIENTE EJEMPLO"
+solo_clientes: [ejemplo]          # se publica solo en el bucket de este cliente
+
+# Formato distinto para este cliente (opcional)
+# formato:
+#   imagenes: insertar
+
+# Ajustes a puntos existentes: se fusionan con los del general.
+puntos:
+  38:
+    desc: "Datos concretos que demuestran el trabajo. En este cliente, toda bitácora debe
+           traer fecha y horario por visita y el nombre de la sucursal."
+  # 25: {retirado: true}          # un punto que este cliente no revisa
+
+# Se SUMAN a lo del general (no lo reemplazan).
+agregar:
+  exclusiones:
+    - "En este cliente, las minutas sin firma digital no son hallazgo (acuerdo del 2026-10-15)."
+  reglas:
+    - punto: 34
+      defecto: "nombre de otra cadena comercial"
+      patron: '\b(Plaza Ejemplo|Tiendas Muestra)\b'
+      contraste: "Cliente final del folio en la Gobernanza."
+      porque: "Nombra a una cadena que pertenece a otro cliente."
+      accion: "Quitar «{cita}» ({pagina}) y usar el cliente final del folio."
+  instrucciones: |
+    En este cliente los servicios se prestan en sucursales: si el documento no
+    distingue sucursales cuando el concepto ampara varias, revísalo en el pto 37.

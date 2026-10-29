@@ -1,0 +1,9 @@
+# Variante del perfil general que SÍ inserta las capturas en el Excel
+# (formato del skill auditoria-cfdi-materialidad, 9-oct-2026).
+# Solo declara lo que cambia; lo demás lo hereda.
+id: general-con-capturas
+version: "2026-10-15"
+extiende: general@2026-10-15
+descripcion: "Catálogo general con capturas ancladas en las celdas IMAGEN"
+formato:
+  imagenes: insertar
