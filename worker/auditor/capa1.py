@@ -58,7 +58,7 @@ def ejecutar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
     if xlsx.exists():
         salidas.append(nube.subir(xlsx, f"{pref}/capa1/{tarea['task_id']}.xlsx"))
 
-    nube.etapa_avanzar(paq.lote, paq.version, "capa1")  # avance para el monitor
+    nube.etapa_avanzar(paq.lote, paq.version, "capa1", tarea["task_id"])  # avance para el monitor
     segundos = round(time.time() - t0, 1)
     nube.metricas({"PDFsCapa1": len(paq.pdfs), "HallazgosCapa1": len(hallazgos),
                    "SegundosCapa1": segundos}, {"SegundosCapa1": "Seconds", "PDFsCapa1": "Count"})

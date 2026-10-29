@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Reintentos de capa2_enviar: Claude nunca se manda (ni se cobra) dos veces.
+"""Reintentos: Claude nunca se manda ni se cobra dos veces, y el avance no se cuenta doble.
 
     pip install pytest "moto[s3,dynamodb]" -r worker/requirements.txt
-    python -m pytest pruebas/prueba_reintento_enviar.py -v
+    python -m pytest pruebas/prueba_reintentos.py -v
 
 S3 y DynamoDB simulados con moto; Bedrock con un doble que cuenta cuántos
 trabajos se crean y cuántas llamadas directas se hacen. No necesita el Motor.
@@ -158,7 +158,7 @@ def test_reintento_no_reinicia_la_etapa(nube, tmp_path):
     with pytest.raises(Falla):
         _enviar(nube, _tarea(), tmp_path)
     m = {"lote": LOTE, "version": VER}
-    nube.etapa_avanzar(m["lote"], m["version"], "capa2_recoger")  # un trabajo ya se recogió
+    nube.etapa_avanzar(m["lote"], m["version"], "capa2_recoger", "recoger-1")  # un trabajo ya se recogió
     _enviar(nube, _tarea(), tmp_path)
     assert _etapa(nube)["hechas"]["N"] == "1"  # el conteo no se perdió
 
@@ -168,7 +168,7 @@ def test_reintento_ya_autorizado_no_lo_frena_el_gasto(nube, tmp_path):
     nube.bedrock.fallar_en = 2
     with pytest.raises(Falla):
         _enviar(nube, _tarea(), tmp_path)
-    nube.gasto_sumar(5000, 0, 0, 0, 0)        # mientras tanto, el gasto pasó el límite
+    nube.gasto_sumar(5000, 0, 0, 0, 0, clave="otro-trabajo")  # mientras tanto, el gasto pasó el límite
     _enviar(nube, _tarea(), tmp_path)         # la corrida ya autorizada se completa
     assert len(nube.bedrock.creaciones) == 3
     with pytest.raises(capa2.CorteGasto):     # una corrida nueva sí se frena
@@ -188,6 +188,48 @@ def test_bajo_demanda_no_vuelve_a_llamar(nube, tmp_path):
     assert nube.bedrock_rt.llamadas == 5
     _enviar(nube, _tarea(), tmp_path)         # reintento: las respuestas ya están guardadas
     assert nube.bedrock_rt.llamadas == 5
+
+
+def _mensajes_en_cola(nube: Nube) -> int:
+    attrs = nube.sqs.get_queue_attributes(QueueUrl=nube.cfg.cola_tareas, AttributeNames=["ApproximateNumberOfMessages"])
+    return int(attrs["Attributes"]["ApproximateNumberOfMessages"])
+
+
+def test_contador_no_suma_dos_veces_la_misma_tarea(nube):
+    m = {"lote": LOTE, "version": VER}
+    nube.etapa_definir(LOTE, VER, "capa2_preparar", 3, {"tipo": "capa2_enviar", "task_id": "enviar-1"})
+    assert capa2._avanzar_etapa(nube, m, "capa2_preparar", "prep-1") is None
+    assert capa2._avanzar_etapa(nube, m, "capa2_preparar", "prep-1") is None  # reintento de la misma tarea
+    assert capa2._avanzar_etapa(nube, m, "capa2_preparar", "prep-2") is None  # antes: aquí ya iba en 3 de 3
+    assert _mensajes_en_cola(nube) == 0, "enviar arrancó antes de que terminara prep-3"
+    assert capa2._avanzar_etapa(nube, m, "capa2_preparar", "prep-3")["tipo"] == "capa2_enviar"
+    assert capa2._avanzar_etapa(nube, m, "capa2_preparar", "prep-3") is None  # reintento de la última
+    assert _mensajes_en_cola(nube) == 1
+    etapa = nube.ddb.get_item(TableName=TABLA, Key=nube._k("ETAPA", f"{LOTE}#{VER}#capa2_preparar"))["Item"]
+    assert etapa["hechas"]["N"] == "3"
+
+
+def test_gasto_se_suma_una_vez_por_trabajo(nube):
+    assert nube.gasto_sumar(10.0, 1000, 100, 0, 5, clave="trabajo-A") is True
+    assert nube.gasto_sumar(10.0, 1000, 100, 0, 5, clave="trabajo-A") is False  # reintento de recoger
+    assert nube.gasto()["mes"] == pytest.approx(10.0)
+    assert nube.gasto_sumar(4.0, 1000, 100, 0, 5, clave="trabajo-B") is True
+    assert nube.gasto() == pytest.approx({"dia": 14.0, "mes": 14.0})
+
+
+def test_recoger_reintentado_no_duplica_gasto_ni_avance(nube, tmp_path):
+    _preparar(nube, 5)
+    _enviar(nube, _tarea(), tmp_path)         # bajo demanda: envía, recoge y avanza
+    gasto = nube.gasto()["mes"]
+    assert gasto > 0
+    nombre = capa2._nombre_job(CLIENTE, LOTE, VER, _tarea()["task_id"], 999)
+    recoger = {"tipo": "capa2_recoger", "task_id": f"recoger-{nombre}", "lote": LOTE, "version": VER,
+               "manifiesto": MANIFIESTO, "job": nombre, "lotes": False, "registrado": False,
+               "salida": f"{capa2._pref_bedrock({'lote': LOTE, 'version': VER}, 'salida')}/{nombre}/"}
+    capa2.recoger(nube, recoger, tmp_path / "r")  # SQS entrega la misma tarea otra vez
+    assert nube.gasto()["mes"] == pytest.approx(gasto)
+    assert _etapa(nube)["hechas"]["N"] == "1"
+    assert _mensajes_en_cola(nube) == 1       # consolidar se encoló una sola vez
 
 
 def test_nombre_de_trabajo():

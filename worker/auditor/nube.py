@@ -171,14 +171,22 @@ class Nube:
         self.ddb.update_item(TableName=self.cfg.tabla, Key=self._k("TAREA", task_id),
                              UpdateExpression=expr, ExpressionAttributeValues=valores)
 
-    def etapa_avanzar(self, lote: str, version: str, etapa: str) -> Dict[str, int]:
-        """Suma 1 a 'hechas' de una etapa y devuelve {total, hechas}."""
-        r = self.ddb.update_item(
-            TableName=self.cfg.tabla, Key=self._k("ETAPA", f"{lote}#{version}#{etapa}"),
-            UpdateExpression="ADD hechas :uno SET actualizado = :h",
-            ExpressionAttributeValues={":uno": {"N": "1"}, ":h": {"S": _ahora()}},
-            ReturnValues="ALL_NEW",
-        )["Attributes"]
+    def etapa_avanzar(self, lote: str, version: str, etapa: str, task_id: str) -> Dict[str, int]:
+        """Cuenta una tarea terminada de la etapa y devuelve {total, hechas}. Cada task_id cuenta
+        una sola vez: si la tarea se reintenta después de contar, no suma de nuevo (si sumara,
+        la etapa siguiente arrancaría antes de que terminaran todas)."""
+        key = self._k("ETAPA", f"{lote}#{version}#{etapa}")
+        try:
+            r = self.ddb.update_item(
+                TableName=self.cfg.tabla, Key=key,
+                UpdateExpression="ADD hechas :uno, hechas_ids :ids SET actualizado = :h",
+                ConditionExpression="NOT contains(hechas_ids, :id)",
+                ExpressionAttributeValues={":uno": {"N": "1"}, ":ids": {"SS": [task_id]},
+                                           ":id": {"S": task_id}, ":h": {"S": _ahora()}},
+                ReturnValues="ALL_NEW",
+            )["Attributes"]
+        except self.ddb.exceptions.ConditionalCheckFailedException:
+            r = self.ddb.get_item(TableName=self.cfg.tabla, Key=key, ConsistentRead=True)["Item"]
         return {"total": int(r.get("total", {}).get("N", "0")), "hechas": int(r["hechas"]["N"])}
 
     def etapa_definir(self, lote: str, version: str, etapa: str, total: int, siguiente: Dict[str, Any],
@@ -230,19 +238,36 @@ class Nube:
             out[clave] = float(r.get("Item", {}).get("usd", {}).get("N", "0"))
         return out
 
-    def gasto_sumar(self, usd: float, tok_in: int, tok_out: int, tok_cache: int, pdfs: int) -> None:
+    def gasto_sumar(self, usd: float, tok_in: int, tok_out: int, tok_cache: int, pdfs: int, clave: str) -> bool:
+        """Suma el gasto de un trabajo de Claude al día y al mes, una sola vez por `clave` (el
+        nombre del trabajo): la marca y las dos sumas van en una transacción, así un reintento
+        de capa2_recoger no lo cuenta doble ni dispara el corte antes de tiempo. True si sumó."""
         hoy = dt.datetime.now(dt.timezone.utc)
+        ops: List[Dict[str, Any]] = [{"Put": {
+            "TableName": self.cfg.tabla,
+            "Item": {**self._k("GASTO", clave), "usd": {"N": f"{usd:.6f}"}, "registrado": {"S": _ahora()},
+                     "expira": {"N": str(int(time.time()) + 120 * 86400)}},
+            "ConditionExpression": "attribute_not_exists(pk)",
+        }}]
         for sk, dias in ((f"DIA#{hoy:%Y-%m-%d}", 120), (f"MES#{hoy:%Y-%m}", 800)):
-            self.ddb.update_item(
-                TableName=self.cfg.tabla, Key=self._k("COSTO", sk),
-                UpdateExpression="ADD usd :u, tokens_entrada :i, tokens_salida :o, tokens_cache :c, pdfs :p "
-                                 "SET expira = :x",
-                ExpressionAttributeValues={
+            ops.append({"Update": {
+                "TableName": self.cfg.tabla, "Key": self._k("COSTO", sk),
+                "UpdateExpression": "ADD usd :u, tokens_entrada :i, tokens_salida :o, tokens_cache :c, pdfs :p "
+                                    "SET expira = :x",
+                "ExpressionAttributeValues": {
                     ":u": {"N": f"{usd:.6f}"}, ":i": {"N": str(tok_in)}, ":o": {"N": str(tok_out)},
                     ":c": {"N": str(tok_cache)}, ":p": {"N": str(pdfs)},
                     ":x": {"N": str(int(time.time()) + dias * 86400)},
                 },
-            )
+            }})
+        try:
+            self.ddb.transact_write_items(TransactItems=ops)
+            return True
+        except self.ddb.exceptions.TransactionCanceledException as e:
+            motivos = e.response.get("CancellationReasons") or [{}]
+            if motivos[0].get("Code") == "ConditionalCheckFailed":
+                return False  # ya se había sumado en un intento anterior
+            raise
 
     def job_registrar(self, nombre: str, arn: str, tarea_recoger: Dict[str, Any], registros: int,
                       costo_estimado: float) -> None:
