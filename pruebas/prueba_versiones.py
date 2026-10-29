@@ -254,6 +254,8 @@ def corrida(tmp_path_factory):
         drenar()
         out["intento_v03_2"] = prefijo_capa2(nube, {"lote": LOTE, "version": "v03"})
         out["v03_bis"] = consolidado("v03")
+        out["resumen_v03_bis"] = json.loads(s3.get_object(
+            Bucket=BUCKET, Key=f"resultados/{LOTE}/v03/consolidado/resumen.json")["Body"].read())
         out["claves_capa2_v03"] = [o["Key"] for p in s3.get_paginator("list_objects_v2").paginate(
             Bucket=BUCKET, Prefix=f"resultados/{LOTE}/v03/capa2/") for o in p.get("Contents", [])]
         out["bitacora"] = {v: json.loads(s3.get_object(Bucket=BUCKET, Key=f"resultados/{LOTE}/{v}/consolidado/"
@@ -371,7 +373,11 @@ def test_cada_intento_en_su_carpeta_y_se_conserva(corrida):
         assert any(k.startswith(f"{pref}/respuestas/") and k.endswith(".jsonl.out") for k in claves)
 
 
-def test_repetir_la_segunda_revision_no_duplica_el_excel(corrida):
+def test_repetir_la_segunda_revision_rehace_el_excel_sin_duplicar(corrida):
+    # El Excel se rehízo con el segundo intento (antes su consolidación se descartaba como «ya hecha»)…
+    assert corrida["resumen_v03_bis"]["intento_capa2"] == corrida["intento_v03_2"].rsplit("/", 1)[1]
+
+    # …y sale igual que con el primero: nada duplicado ni perdido.
     def resumen(hs):
         return sorted((h["archivo"], h["punto"], h["origen"], str(h.get("pagina"))) for h in hs)
     assert resumen(corrida["v03_bis"][0]) == resumen(corrida["v03"][0])

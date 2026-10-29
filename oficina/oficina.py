@@ -26,6 +26,7 @@ import json
 import sys
 import tarfile
 import time
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -192,7 +193,7 @@ def cmd_encolar(of: Oficina, a: argparse.Namespace) -> Dict[str, Any]:
 
     intento = None
     if a.capa == "consolidar":
-        tareas = [{"tipo": "consolidar", "task_id": f"consolidar-{a.lote}-{a.version}-{int(time.time())}",
+        tareas = [{"tipo": "consolidar", "task_id": f"consolidar-{a.lote}-{a.version}-{int(time.time())}-{uuid.uuid4().hex[:4]}",
                    "cliente": a.cliente, "lote": a.lote, "version": a.version, "manifiesto": key_m,
                    "opciones": opciones, "perfil": perfil_ref}]
     else:
@@ -215,7 +216,7 @@ def cmd_encolar(of: Oficina, a: argparse.Namespace) -> Dict[str, Any]:
             for i in range(0, len(lista), grupo):
                 grupos.append(lista[i:i + grupo])
         tipo = "capa1" if a.capa == "1" else "capa2_preparar"
-        sello = int(time.time())
+        sello = f"{int(time.time())}-{uuid.uuid4().hex[:4]}"  # único aunque se encole dos veces en el mismo segundo
         intento = _nuevo_intento(of, cli["bucket"], a.lote, a.version) if a.capa == "2" else None
         extra = {"intento": intento} if intento else {}
         tareas = [{"tipo": tipo, "task_id": f"{tipo}-{a.lote}-{a.version}-{sello}-{i:04d}", "cliente": a.cliente,

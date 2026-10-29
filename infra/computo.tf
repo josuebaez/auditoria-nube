@@ -120,9 +120,9 @@ resource "aws_batch_compute_environment" "spot" {
       image_type = "ECS_AL2023"
     }
     tags = {
-      Name        = "${local.p}-trabajador-spot"
-      Proyecto    = var.proyecto
-      TipoCompra  = "spot"
+      Name       = "${local.p}-trabajador-spot"
+      Proyecto   = var.proyecto
+      TipoCompra = "spot"
     }
   }
 

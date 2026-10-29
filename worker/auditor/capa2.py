@@ -426,7 +426,10 @@ def enviar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, Any]
 
 
 def _tarea_consolidar(m: Dict[str, Any], tarea: Dict[str, Any]) -> Dict[str, Any]:
-    return {"tipo": "consolidar", "task_id": f"consolidar-{m['lote']}-{m['version']}",
+    # Un nombre por intento: si se repite la segunda revisión, su consolidación no se descarta como
+    # «ya terminada» (antes se llamaba igual en todos los intentos y el Excel no se rehacía).
+    corrida = tarea.get("intento") or tarea.get("task_id", "")
+    return {"tipo": "consolidar", "task_id": f"consolidar-{m['lote']}-{m['version']}-{corrida}",
             "cliente": m["cliente"], "lote": m["lote"], "version": m["version"],
             "manifiesto": tarea["manifiesto"], "opciones": tarea.get("opciones", {}),
             "perfil": tarea.get("perfil"), "intento": tarea.get("intento")}

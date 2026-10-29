@@ -533,7 +533,8 @@ def _hoja_info(wb, m: Dict[str, Any], nube: Nube, fuentes: Dict[str, Any], resum
     filas = [
         ("Catálogo (perfil)", P().ref), ("Descripción", P().get("descripcion", "")),
         ("Cliente", nube.cfg.cliente_nombre), ("Lote / versión", f"{m['lote']} / {m['version']}"),
-        ("Versión previa", m.get("version_previa") or "—"), ("Motor (huella)", m.get("motor_huella", "")),
+        ("Versión previa", m.get("version_previa") or "—"),
+        ("Intento de la segunda revisión", resumen.get("intento_capa2") or "—"), ("Motor (huella)", m.get("motor_huella", "")),
         ("Modelo", nube.cfg.modelo_id), ("Generado (UTC)", dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M")),
         ("Archivos / folios", f"{resumen['archivos']} / {resumen['folios']}"),
         ("Hallazgos / masivos", f"{resumen['hallazgos']} / {resumen['masivos']}"),
@@ -978,7 +979,7 @@ def ejecutar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
         "hallazgos": len(hs), "filas_hallazgos": filas, "masivos": len(masivos), "imagenes": n_img,
         "descartados": len(descartados), "errores_modelo": len(errores), "pendientes_ia": len(pendientes),
         "omitidos_capa1": sum(omitidos.values()), "por_revisar": len(por_revisar),
-        "paginas_sin_revision_visual": len(sin_render),
+        "paginas_sin_revision_visual": len(sin_render), "intento_capa2": pref_c2.rsplit("/capa2", 1)[1].strip("/") or None,
         "capturas": cap.total, "comparativo": comparativo,
         "por_punto": dict(collections.Counter(str(h["punto"]) for h in hs)),
         "perfil": P().ref, "perfil_puntos": sorted(P().puntos),

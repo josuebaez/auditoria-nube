@@ -11,19 +11,19 @@ output "usuario_oficina" {
 # Guardarla con:  terraform output -json config_oficina > ../oficina/infra.json
 output "config_oficina" {
   value = {
-    proyecto          = local.p
-    region            = var.region
-    bedrock_region    = local.bedrock_region
-    modelo_id         = var.modelo_id
-    precios_modelo    = var.precios_modelo
-    tabla_control     = aws_dynamodb_table.control.name
-    cola_resultados   = aws_sqs_queue.resultados.url
-    dlq_resultados    = aws_sqs_queue.resultados_dlq.url
-    job_queue         = aws_batch_job_queue.principal.name
-    entornos_computo  = [aws_batch_compute_environment.spot.compute_environment_name, aws_batch_compute_environment.bajo_demanda.compute_environment_name]
-    grupo_logs        = aws_cloudwatch_log_group.trabajadores.name
-    metricas_ns       = local.ns_metricas
-    politica_corte    = aws_iam_policy.denegar_modelo.arn
+    proyecto           = local.p
+    region             = var.region
+    bedrock_region     = local.bedrock_region
+    modelo_id          = var.modelo_id
+    precios_modelo     = var.precios_modelo
+    tabla_control      = aws_dynamodb_table.control.name
+    cola_resultados    = aws_sqs_queue.resultados.url
+    dlq_resultados     = aws_sqs_queue.resultados_dlq.url
+    job_queue          = aws_batch_job_queue.principal.name
+    entornos_computo   = [aws_batch_compute_environment.spot.compute_environment_name, aws_batch_compute_environment.bajo_demanda.compute_environment_name]
+    grupo_logs         = aws_cloudwatch_log_group.trabajadores.name
+    metricas_ns        = local.ns_metricas
+    politica_corte     = aws_iam_policy.denegar_modelo.arn
     presupuesto_cuenta = aws_budgets_budget.cuenta.name
     clientes = {
       for k, c in var.clientes : k => {
