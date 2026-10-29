@@ -557,6 +557,8 @@ INSTRUCCIONES = [
     "   repetidas o encimadas). Revisar las dos imágenes y elegir en DICTAMEN:",
     "     · Es error     → sigue como hallazgo en la siguiente versión.",
     "     · No es error  → no se vuelve a reportar mientras el documento no cambie.",
+    "   También aparecen aquí los hallazgos de la revisora cuyo documento cambió: «Es error» si el",
+    "   error sigue; «No es error» si ya se corrigió. Lo que se deje sin dictamen se vuelve a preguntar.",
     "   El comentario es opcional.",
     "",
     "2. Hoja NUEVOS: errores que el sistema no detectó. Una fila por error: elegir el archivo y el",
@@ -569,9 +571,10 @@ INSTRUCCIONES = [
 ]
 
 
-def excel_revision(ruta: Path, m: Dict[str, Any], casos: List[Dict[str, Any]], hs: List[Dict[str, Any]],
+def excel_revision(ruta: Path, m: Dict[str, Any], por_revisar: List[Dict[str, Any]],
                    fichas: Dict[str, Dict[str, str]], cap: Capturas) -> None:
-    """Excel editable para la revisora: confirma los casos dudosos y agrega lo que no se detectó."""
+    """Excel editable para la revisora: confirma los casos dudosos y agrega lo que no se detectó.
+    `por_revisar`: {id, tipo, archivo, pagina, punto, detectado, [bbox], [coincide]}."""
     from openpyxl.worksheet.datavalidation import DataValidation
     wb = Workbook()
     ws = wb.active
@@ -589,30 +592,28 @@ def excel_revision(ruta: Path, m: Dict[str, Any], casos: List[Dict[str, Any]], h
     _encabezados(ws, ["ID", "FOLIO", "ARCHIVO", "PÁGINA", "PUNTO", "QUÉ SE DETECTÓ", "IMAGEN", "COINCIDE CON",
                       "IMAGEN QUE COINCIDE", "DICTAMEN", "COMENTARIO"],
                  [13, 9, 40, 8, 22, 50, 34, 40, 34, 14, 30])
-    por_id = {h.get("id_revision"): h for h in hs if h.get("id_revision")}
     dictamen = DataValidation(type="list", formula1='"Es error,No es error"', allow_blank=True)
     ws.add_data_validation(dictamen)
     fila = 1
-    for c in casos:
-        h = por_id.get(c["id"])
-        if h is None:
-            continue
+    for c in por_revisar:
         fila += 1
-        o = c["coincide"][0]
-        nombre_punto = P().puntos.get(h["punto"], {}).get("nombre", "")
+        o = (c.get("coincide") or [None])[0]
+        nombre_punto = P().puntos.get(int(c["punto"]), {}).get("nombre", "")
         valores = [c["id"], fichas.get(c["archivo"], {}).get("folio", ""), c["archivo"], c["pagina"],
-                   f"{h['punto']} · {nombre_punto}", h["detectado"],
-                   None, f"{o['archivo']} (pág. {o['pagina']})", None, None, None]
+                   f"{c['punto']} · {nombre_punto}", c["detectado"],
+                   None, f"{o['archivo']} (pág. {o['pagina']})" if o else "", None, None, None]
         for col, v in enumerate(valores, 1):
             _celda(ws, fila, col, v)
         for col in (10, 11):
             ws.cell(row=fila, column=col).fill = EDITABLE
         dictamen.add(ws.cell(row=fila, column=10))
         alto = 0.0
-        for col, (a, p, b) in ((7, (c["archivo"], c["pagina"], c["bbox"])), (9, (o["archivo"], o["pagina"], o["bbox"]))):
-            jpg = cap.recorte(a, p, b)
-            if jpg:
-                alto = max(alto, _anclar(ws, [jpg], fila, col))
+        if c.get("bbox"):
+            for col, (a, p, b) in ((7, (c["archivo"], c["pagina"], c["bbox"])),
+                                   (9, (o["archivo"], o["pagina"], o["bbox"]) if o else (None, 0, None))):
+                jpg = cap.recorte(a, p, b) if a else None
+                if jpg:
+                    alto = max(alto, _anclar(ws, [jpg], fila, col))
         ws.row_dimensions[fila].height = min(ALTO_MAX_FILA_PT, max(45, alto))
     if fila == 1:
         ws.append(["Sin casos por revisar en esta versión."])
@@ -647,6 +648,84 @@ def excel_revision(ruta: Path, m: Dict[str, Any], casos: List[Dict[str, Any]], h
     wb.save(ruta)
 
 
+def revisiones(nube: Nube, m: Dict[str, Any]) -> Tuple[Dict[str, Dict[str, Any]], Dict[str, Dict[str, Any]]]:
+    """Excel de revisión ya llenados (oficina.py revision) de esta versión y de las anteriores.
+    Devuelve (dictámenes por id, hallazgos de la revisora por id); el más reciente manda."""
+    revs = []
+    version, man = m["version"], m
+    while version and man:  # toda la cadena: una decisión vale mientras el documento no cambie
+        try:
+            revs.append(nube.leer_json(f"resultados/{m['lote']}/{version}/revision/revision.json"))
+        except Exception:  # noqa: BLE001
+            pass
+        version = man.get("version_previa")
+        man = _manifiesto_de(nube, m["lote"], version) if version else None
+    dictamenes: Dict[str, Dict[str, Any]] = {}
+    manuales: Dict[str, Dict[str, Any]] = {}
+    for r in reversed(revs):  # de la más vieja a la más nueva
+        for n in r.get("nuevos", []):
+            manuales[n["id"]] = n
+        for d in r.get("dictamenes", []):
+            dictamenes[d["id"]] = d
+    return dictamenes, manuales
+
+
+def aplicar_revision(m: Dict[str, Any], hs: List[Dict[str, Any]], casos_img: List[Dict[str, Any]],
+                     dictamenes: Dict[str, Dict[str, Any]], manuales: Dict[str, Dict[str, Any]]
+                     ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """Aplica lo que decidió la revisora. Devuelve (hallazgos, descartados, por_revisar).
+
+    Cada decisión vale para el contenido exacto del documento (sha256): si el documento cambió,
+    se vuelve a preguntar.
+      · Casos de imágenes: «No es error» → se quita (queda en CONTROL DE FALSOS POSITIVOS);
+        «Es error» → se queda y ya no se pregunta; sin dictamen → se pregunta.
+      · Hallazgos de la revisora (NUEVOS): mientras el documento no cambie, van al Excel oficial.
+        Si cambió, se pregunta si el error sigue (POR REVISAR); «No es error» lo cierra.
+    """
+    sha = {a: i.get("sha256") for a, i in m["archivos"].items()}
+    descartados, por_revisar, quitar = [], [], set()
+    casos = {c["id"]: c for c in casos_img}
+    for h in hs:
+        cid = h.get("id_revision")
+        if not cid or cid not in casos:
+            continue
+        d = dictamenes.get(cid)
+        vigente = d is not None and d.get("sha256") == sha.get(h["archivo"])
+        if vigente and d["dictamen"] == "no_es_error":
+            quitar.add(id(h))
+            descartados.append({"origen": "revisora", "archivo": h["archivo"], "punto": h["punto"],
+                                "candidato": h["detectado"],
+                                "motivo": f"La revisora dictaminó que no es error ({d['version']})"
+                                          + (f": {d['comentario']}" if d.get("comentario") else ".")})
+        elif vigente:
+            h["detectado"] += " (Confirmado por la revisora.)"
+        else:
+            c = casos[cid]
+            por_revisar.append({"id": cid, "tipo": c["tipo"], "archivo": h["archivo"], "pagina": h["pagina"],
+                                "punto": h["punto"], "detectado": h["detectado"], "bbox": c["bbox"],
+                                "coincide": c["coincide"]})
+    hs = [h for h in hs if id(h) not in quitar]
+
+    for mid, n in sorted(manuales.items()):
+        if n["archivo"] not in sha:
+            continue  # ya no está en el lote
+        d = dictamenes.get(mid)
+        if d and d["dictamen"] == "no_es_error":
+            continue  # la revisora lo dio por corregido o descartado
+        confirmado = d["sha256"] if d and d["dictamen"] == "es_error" else n["sha256"]
+        if confirmado == sha[n["archivo"]]:
+            hs.append({"origen": "revisora", "punto": int(n["punto"]), "archivo": n["archivo"], "pagina": n["pagina"],
+                       "defecto": n["detectado"][:80], "cita": "", "detectado": n["detectado"],
+                       "contraste": "Revisión de la revisora", "porque": n.get("comentario") or "Detectado por la revisora.",
+                       "accion": n["accion"], "id_revision": mid})
+        else:
+            por_revisar.append({"id": mid, "tipo": "revisora", "archivo": n["archivo"], "pagina": n["pagina"],
+                                "punto": n["punto"],
+                                "detectado": f"Hallazgo de la revisora ({n['version']}): {n['detectado']} "
+                                             f"El documento cambió: ¿el error sigue?"})
+    return hs, descartados, por_revisar
+
+
 NO_ANALIZADO = "La IA no alcanzó a analizar este documento; se revisará en la siguiente versión."
 
 
@@ -664,7 +743,7 @@ def arrastrar(m: Dict[str, Any], previos: List[Dict[str, Any]], pendientes_prev:
     sin_cambio = set(m["archivos"]) - set(m.get("cambiados") or [])
     hs = [{**h, "arrastrado": True} for h in previos  # Motor e imágenes repetidas se recalculan aparte
           if h["archivo"] in sin_cambio and h["archivo"] not in archivos_ia
-          and h.get("origen") not in ("capa1", "imagenes")]
+          and h.get("origen") not in ("capa1", "imagenes", "revisora")]
     errores = [{"archivo": a, "error": f"pendiente desde la versión {m['version_previa']}", "arrastrado": True}
                for a in sorted(set(pendientes_prev) & sin_cambio - archivos_ia)]
     return hs, errores
@@ -678,7 +757,7 @@ def visuales_conservadas(previos: List[Dict[str, Any]], omitidas: List[Dict[str,
     visuales = visuales - {30, 41}  # visuales que también se citan con texto: esos se revisan con el texto
     por_pagina: Dict[Tuple, List[Dict[str, Any]]] = collections.defaultdict(list)
     for h in previos:
-        if int(h["punto"]) in visuales and h.get("origen") != "imagenes":  # esas se recalculan
+        if int(h["punto"]) in visuales and h.get("origen") not in ("imagenes", "revisora"):  # se recalculan
             por_pagina[(h["archivo"], h.get("pagina"))].append(h)
     out = []
     for o in omitidas:
@@ -818,6 +897,10 @@ def ejecutar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
     cfg_img = IM.config(P())
     casos_img = IM.comparar(imagenes_vigentes(nube, m), cfg_img) if cfg_img["activo"] else []
     hs += [IM.a_hallazgo(c, cfg_img) for c in casos_img]
+    # Lo que decidió la revisora (Excel de revisión ya subido, de esta versión o de las anteriores).
+    dictamenes, manuales = revisiones(nube, m)
+    hs, desc_revisora, por_revisar = aplicar_revision(m, hs, casos_img, dictamenes, manuales)
+    descartados += desc_revisora
 
     # 3. Enriquecer, punto 33, deduplicar
     fichas = {n: refs.ficha(n, i.get("proveedor", "")) for n, i in m["archivos"].items()}
@@ -877,7 +960,7 @@ def ejecutar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
     nombre_xlsx = f"AUDITORIA_{cliente}_{m['lote']}_{m['version'].upper()}.xlsx"
     salida = dir_tarea / nombre_xlsx
     nombre_rev = f"REVISION_{cliente}_{m['lote']}_{m['version'].upper()}.xlsx"
-    excel_revision(dir_tarea / nombre_rev, m, casos_img, hs, fichas, cap)
+    excel_revision(dir_tarea / nombre_rev, m, por_revisar, fichas, cap)
     cap.cerrar()
 
     csv_io = io.StringIO()
@@ -890,7 +973,7 @@ def ejecutar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
         "folios": n_folios, "archivos": len(m["archivos"]), "archivos_con_hallazgo": len(por_archivo),
         "hallazgos": len(hs), "filas_hallazgos": filas, "masivos": len(masivos), "imagenes": n_img,
         "descartados": len(descartados), "errores_modelo": len(errores), "pendientes_ia": len(pendientes),
-        "omitidos_capa1": sum(omitidos.values()), "por_revisar": len(casos_img),
+        "omitidos_capa1": sum(omitidos.values()), "por_revisar": len(por_revisar),
         "paginas_sin_revision_visual": len(sin_render),
         "capturas": cap.total, "comparativo": comparativo,
         "por_punto": dict(collections.Counter(str(h["punto"]) for h in hs)),
@@ -903,6 +986,8 @@ def ejecutar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
         nube.subir(salida, f"{pref}/consolidado/{nombre_xlsx}"),
         nube.subir(dir_tarea / nombre_rev, f"{pref}/consolidado/{nombre_rev}"),
         nube.escribir_json(f"{pref}/consolidado/BITACORA_VISUALIZACIONES.json", bitacora),
+        # Lo que se le preguntó a la revisora: oficina.py revision valida contra esto.
+        nube.escribir_json(f"{pref}/consolidado/por_revisar.json", por_revisar),
         nube.escribir_bytes(f"{pref}/consolidado/hallazgos.jsonl",
                             "".join(json.dumps(h, ensure_ascii=False) + "\n" for h in hs).encode("utf-8")),
         nube.escribir_bytes(f"{pref}/consolidado/MASIVOS_DETALLE.csv", csv_io.getvalue().encode("utf-8-sig"),

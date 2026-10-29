@@ -128,6 +128,29 @@ class Claude:
         return {"body": _B()}
 
 
+def revisora(ruta: Path, con_error: bool) -> None:
+    """Lo que haría la revisora en el Excel de revisión de la v02."""
+    from openpyxl import load_workbook
+    wb = load_workbook(ruta)
+    for fila in wb["POR REVISAR"].iter_rows(min_row=2):
+        archivo, punto = fila[2].value, str(fila[4].value or "")
+        if archivo == nombre(1) and punto.startswith("27"):
+            fila[9].value, fila[10].value = "No es error", "Son firma y sello; así va el formato."
+        if archivo == nombre(2) and punto.startswith("20"):
+            fila[9].value = "Es error"
+    nv = wb["NUEVOS"]
+    for fila, valores in ((2, (nombre(4), 2, "37 · Personalización", "La bitácora no distingue sucursales.",
+                                "Agregar en la pág. 2 la sucursal de cada visita.")),
+                          (3, (nombre(3), 1, "38 · Evidencia específica", "No trae los horarios de visita.",
+                               "Agregar en la pág. 1 el horario de cada visita."))):
+        for col, v in zip((1, 3, 4, 5, 6), valores):
+            nv.cell(row=fila, column=col, value=v)
+    # Fila mal llenada (sin «qué está mal» ni acción): con ella no se debe subir nada.
+    nv.cell(row=4, column=1).value = nombre(1) if con_error else None
+    nv.cell(row=4, column=4).value = "37 · Personalización" if con_error else None
+    wb.save(ruta)
+
+
 @pytest.fixture(scope="module")
 def corrida(tmp_path_factory):
     tmp = tmp_path_factory.mktemp("versiones")
@@ -197,7 +220,21 @@ def corrida(tmp_path_factory):
             crear_pdf(pdfs / nombre(i), i, defecto=False)
         out["llamadas"]["v02"] = version("v02", "v01", capa2="todos")
         crear_pdf(pdfs / nombre(3), 3, extra=" Se agrego la bitacora de visitas.")  # cambia solo la pág. 1
+        # La revisora llena el Excel de revisión de la v02 y se sube (primero con un error de llenado).
+        rev = tmp / "REVISION_CLIENTE_DEMO_L1_V02_llenado.xlsx"
+        s3.download_file(BUCKET, f"resultados/{LOTE}/v02/consolidado/REVISION_CLIENTE_DEMO_L1_V02.xlsx", str(rev))
+        revisora(rev, con_error=True)
+        args = dict(cliente=CLIENTE, lote=LOTE, version="v02", archivo=str(rev), reconsolidar=False, perfil=None)
+        out["revision_mal"] = OF.cmd_revision(of, _ns(**args))
+        out["revision_subida_con_error"] = "Contents" in s3.list_objects_v2(Bucket=BUCKET,
+                                                                           Prefix=f"resultados/{LOTE}/v02/revision/")
+        revisora(rev, con_error=False)
+        out["revision"] = OF.cmd_revision(of, _ns(**args))
         out["llamadas"]["v03"] = version("v03", "v02", capa2="auto")
+        out["por_revisar_v03"] = json.loads(s3.get_object(
+            Bucket=BUCKET, Key=f"resultados/{LOTE}/v03/consolidado/por_revisar.json")["Body"].read())
+        out["por_revisar_v02"] = json.loads(s3.get_object(
+            Bucket=BUCKET, Key=f"resultados/{LOTE}/v02/consolidado/por_revisar.json")["Body"].read())
 
         def consolidado(v):
             pref = f"resultados/{LOTE}/{v}/consolidado/"
@@ -312,6 +349,45 @@ def test_bitacora_avisa_paginas_fuera_del_tope():
     assert [p["pagina"] for p in e["paginas"] if not p["generada"]] == [5]
 
 
+# ------------------------------------------------------ Excel de revisión subido
+def test_revision_mal_llenada_no_se_sube(corrida):
+    r = corrida["revision_mal"]
+    assert r["subido"] is False and any("NUEVOS fila 4" in e for e in r["errores"])
+    assert corrida["revision_subida_con_error"] is False
+
+
+def test_revision_subida(corrida):
+    r = corrida["revision"]
+    assert r["subido"], r
+    assert (r["es_error"], r["no_es_error"], r["nuevos"]) == (1, 1, 2)
+
+
+def test_no_es_error_se_quita_mientras_el_documento_no_cambie(corrida):
+    hs, _ = corrida["v03"]
+    assert (nombre(1), 27) not in _casos(hs)                     # firmas del 101: la revisora dijo que no
+    from openpyxl import load_workbook
+    control = load_workbook(corrida["excel"] / "AUDITORIA_CLIENTE_DEMO_L1_V03.xlsx")["CONTROL DE FALSOS POSITIVOS"]
+    assert any("La revisora dictaminó que no es error" in str(r[3]) for r in control.iter_rows(values_only=True))
+
+
+def test_es_error_se_mantiene_y_no_se_vuelve_a_preguntar(corrida):
+    hs, _ = corrida["v03"]
+    foto = [h for h in hs if h["archivo"] == nombre(2) and h["punto"] == 20]
+    assert foto and "Confirmado por la revisora" in foto[0]["detectado"]
+    preguntas = {(c["archivo"], c["punto"]) for c in corrida["por_revisar_v03"]}
+    assert (nombre(2), 20) not in preguntas
+    assert (nombre(4), 20) in preguntas and (nombre(5), 20) in preguntas   # sin dictamen: se sigue preguntando
+
+
+def test_hallazgos_de_la_revisora(corrida):
+    hs, _ = corrida["v03"]
+    revisora = {(h["archivo"], h["punto"]) for h in hs if h["origen"] == "revisora"}
+    assert (nombre(4), 37) in revisora                           # el 104 no cambió: sigue en el Excel oficial
+    assert (nombre(3), 38) not in revisora                       # el 103 cambió: se pregunta si sigue
+    pregunta = [c for c in corrida["por_revisar_v03"] if c["tipo"] == "revisora"]
+    assert [(c["archivo"], c["punto"]) for c in pregunta] == [(nombre(3), 38)]
+
+
 def test_excel_de_revision(corrida):
     from openpyxl import load_workbook
     ruta = corrida["excel"] / "REVISION_CLIENTE_DEMO_L1_V02.xlsx"
@@ -320,8 +396,7 @@ def test_excel_de_revision(corrida):
     assert wb["LISTAS"].sheet_state == "hidden"
     ws = wb["POR REVISAR"]
     filas = [r for r in ws.iter_rows(min_row=2, values_only=True) if r[0]]
-    hs, _ = corrida["v02"]
-    assert len(filas) == len([h for h in hs if h.get("origen") == "imagenes"])
+    assert len(filas) == len(corrida["por_revisar_v02"]) == 6   # 5 casos; la firma del 103 aparece 2 veces
     assert len(ws._images) >= len(filas)                                # miniaturas de ambas imágenes
     assert any('"Es error,No es error"' in dv.formula1 for dv in ws.data_validations.dataValidation)
     assert wb["NUEVOS"]["B2"].value.startswith("=IFERROR(VLOOKUP(A2")   # el folio se llena solo

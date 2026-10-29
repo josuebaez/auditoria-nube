@@ -11,6 +11,7 @@
     python oficina.py costos     [--cliente ases] [--cost-explorer]
     python oficina.py corte      --cliente ases --activar|--desactivar|--ver
     python oficina.py perfil     validar|publicar|listar|sincronizar [--archivo perfil.yaml] [--vigente]
+    python oficina.py revision   --cliente ases --lote S4 --version v02 --archivo REVISION_....xlsx [--reconsolidar]
 
 Todas aceptan --json para que Hermes lea la salida.
 """
@@ -399,6 +400,106 @@ def cmd_costos(of: Oficina, a: argparse.Namespace) -> Dict[str, Any]:
     return out
 
 
+# ---------------------------------------------------------------- revisión
+DICTAMEN = {"es error": "es_error", "no es error": "no_es_error"}
+
+
+def _texto(v: Any) -> str:
+    return "" if v is None else str(v).strip()
+
+
+def leer_revision(ruta: Path, m: Dict[str, Any], por_revisar: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Lee y valida el Excel de revisión llenado por la revisora. Cada decisión se guarda con la
+    huella (sha256) del documento: vale mientras el documento no cambie."""
+    from openpyxl import load_workbook
+    wb = load_workbook(ruta, data_only=True)
+    errores = [f"Falta la hoja {h}: ¿es un Excel de revisión?" for h in ("POR REVISAR", "NUEVOS") if h not in wb.sheetnames]
+    if errores:
+        return {"errores": errores}
+    sha = {a: i["sha256"] for a, i in m["archivos"].items()}
+    casos = {c["id"]: c for c in por_revisar}
+    dictamenes, sin_dictamen = [], 0
+    for n, fila in enumerate(wb["POR REVISAR"].iter_rows(min_row=2, values_only=True), 2):
+        fila = list(fila) + [None] * 11
+        cid = _texto(fila[0])
+        if cid not in casos:
+            if cid and not cid.startswith("Sin casos"):
+                errores.append(f"POR REVISAR fila {n}: el ID «{cid}» no es de esta versión ({m['version']}).")
+            continue
+        texto = _texto(fila[9]).lower()
+        if not texto:
+            sin_dictamen += 1
+            continue
+        if texto not in DICTAMEN:
+            errores.append(f"POR REVISAR fila {n}: el DICTAMEN «{fila[9]}» debe ser «Es error» o «No es error».")
+            continue
+        c = casos[cid]
+        dictamenes.append({"id": cid, "tipo": c["tipo"], "archivo": c["archivo"], "sha256": sha.get(c["archivo"]),
+                           "dictamen": DICTAMEN[texto], "comentario": _texto(fila[10]), "version": m["version"]})
+    nuevos = []
+    for n, fila in enumerate(wb["NUEVOS"].iter_rows(min_row=2, values_only=True), 2):
+        fila = list(fila) + [None] * 7
+        archivo, pagina, punto, detectado, accion, comentario = (_texto(fila[i]) for i in (0, 2, 3, 4, 5, 6))
+        if not any((archivo, pagina, punto, detectado, accion, comentario)):
+            continue
+        faltan = [c for c, v in (("ARCHIVO", archivo), ("PUNTO DEL CATÁLOGO", punto), ("QUÉ ESTÁ MAL", detectado),
+                                 ("ACCIÓN CORRECTIVA", accion)) if not v]
+        if faltan:
+            errores.append(f"NUEVOS fila {n}: falta {', '.join(faltan)}.")
+            continue
+        if archivo not in sha:
+            errores.append(f"NUEVOS fila {n}: el archivo «{archivo}» no está en la versión {m['version']} del lote.")
+            continue
+        pto = punto.split("·")[0].strip()
+        pag: Any = pagina.removesuffix(".0")
+        if not pto.isdigit():
+            errores.append(f"NUEVOS fila {n}: elegir el PUNTO DEL CATÁLOGO de la lista.")
+            continue
+        if pag.isdigit():
+            pag = int(pag)
+        elif pag.lower() in ("", "documento", "doc"):
+            pag = "documento"
+        else:
+            errores.append(f"NUEVOS fila {n}: la PÁGINA «{pagina}» debe ser un número o «documento».")
+            continue
+        mid = "m-" + hashlib.sha1(f"{archivo}|{pag}|{pto}|{detectado}".encode()).hexdigest()[:10]
+        nuevos.append({"id": mid, "archivo": archivo, "sha256": sha[archivo], "pagina": pag, "punto": int(pto),
+                       "detectado": detectado, "accion": accion, "comentario": comentario, "version": m["version"]})
+    return {"dictamenes": dictamenes, "nuevos": nuevos, "sin_dictamen": sin_dictamen, "errores": errores}
+
+
+def cmd_revision(of: Oficina, a: argparse.Namespace) -> Dict[str, Any]:
+    """Sube el Excel de revisión llenado. Se aplica al consolidar esa versión otra vez
+    (--reconsolidar) y en todas las siguientes."""
+    cli = of.cliente(a.cliente)
+    bucket = cli["bucket"]
+    pref = f"resultados/{a.lote}/{a.version}"
+    m = _get_json(of, bucket, f"{pref}/manifiesto.json") or _get_json(of, bucket, f"paquetes/{a.lote}/{a.version}/manifiesto.json")
+    if not m:
+        sys.exit(f"No encontré el manifiesto de {a.lote}/{a.version}.")
+    por_revisar = _get_json(of, bucket, f"{pref}/consolidado/por_revisar.json")
+    if por_revisar is None:
+        sys.exit(f"{a.lote}/{a.version} todavía no tiene Excel consolidado (no hay nada que revisar).")
+    ruta = Path(a.archivo).expanduser().resolve()
+    r = leer_revision(ruta, m, por_revisar)
+    if r["errores"]:
+        return {"subido": False, "errores": r["errores"],
+                "nota": "No se subió nada. Corregir esas filas en el Excel y volver a subirlo."}
+    _put_json(of, bucket, f"{pref}/revision/revision.json",
+              {"version": a.version, "subido": ahora(), "archivo": ruta.name,
+               "dictamenes": r["dictamenes"], "nuevos": r["nuevos"]})
+    of.c("s3").upload_file(str(ruta), bucket, f"{pref}/revision/{ruta.name}")  # respaldo del Excel tal cual
+    res = {"subido": True, "es_error": sum(d["dictamen"] == "es_error" for d in r["dictamenes"]),
+           "no_es_error": sum(d["dictamen"] == "no_es_error" for d in r["dictamenes"]),
+           "nuevos": len(r["nuevos"]), "sin_dictamen": r["sin_dictamen"],
+           "nota": "Se aplica al consolidar: en la siguiente versión, o ya con --reconsolidar."}
+    if a.reconsolidar:
+        res["encolado"] = cmd_encolar(of, argparse.Namespace(
+            cliente=a.cliente, lote=a.lote, version=a.version, capa="consolidar", archivos="auto", grupo=None,
+            bloques=None, con_modelo=False, perfil=a.perfil))
+    return res
+
+
 # ------------------------------------------------------------------- corte
 def cmd_corte(of: Oficina, a: argparse.Namespace) -> Dict[str, Any]:
     cli = of.cliente(a.cliente)
@@ -651,6 +752,14 @@ def main() -> None:
     s.add_argument("--vigente", action="store_true", help="publicar: marcarlo como versión vigente")
     s.add_argument("--forzar", action="store_true", help="publicar: sobrescribir una versión ya publicada")
 
+    s = sub.add_parser("revision", help="sube el Excel de revisión llenado por la revisora")
+    s.add_argument("--cliente", required=True)
+    s.add_argument("--lote", required=True)
+    s.add_argument("--version", required=True, help="la versión del Excel de revisión (p. ej. v02)")
+    s.add_argument("--archivo", required=True, help="REVISION_<cliente>_<lote>_<versión>.xlsx ya llenado")
+    s.add_argument("--reconsolidar", action="store_true", help="volver a armar ya el Excel de esa versión")
+    s.add_argument("--perfil", help="perfil para el reconsolidado (por omisión, el del cliente)")
+
     s = sub.add_parser("resultados", help="lee la cola de resultados y baja los archivos")
     s.add_argument("--esperar", action="store_true", help="seguir escuchando")
     s.add_argument("--minutos", type=int, default=0, help="con --esperar, terminar tras N minutos sin mensajes")
@@ -683,7 +792,7 @@ def main() -> None:
     of = Oficina()
     fn = {"subir": cmd_subir, "encolar": cmd_encolar, "resultados": cmd_resultados, "estado": cmd_estado,
           "fallidas": cmd_fallidas, "reanudar": cmd_reanudar, "costos": cmd_costos, "corte": cmd_corte,
-          "perfil": cmd_perfil}[a.cmd]
+          "perfil": cmd_perfil, "revision": cmd_revision}[a.cmd]
     res = fn(of, a)
     if a.json or a.cmd != "resultados":
         imprimir_json(res)

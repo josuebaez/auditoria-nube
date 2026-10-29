@@ -139,6 +139,21 @@ hoja POR REVISAR del **Excel de revisión** (`consolidado/REVISION_*.xlsx`), don
 revisora decide si es error. Ese Excel también tiene la hoja NUEVOS, para
 errores que el sistema no detectó.
 
+### Excel de revisión: cómo se aplican las decisiones
+
+`oficina.py revision` valida el Excel llenado contra
+`consolidado/por_revisar.json` y el manifiesto de esa versión, y guarda
+`resultados/<lote>/<versión>/revision/revision.json` (más una copia del Excel).
+Cada dictamen y cada hallazgo de la revisora lleva la huella (sha256) del
+documento. Al consolidar, `revisiones()` junta las revisiones de la cadena de
+versiones (la más reciente manda) y `aplicar_revision()` las aplica:
+
+| Caso | Mismo documento | El documento cambió |
+|---|---|---|
+| Imagen o firma, "No es error" | Se quita; va a CONTROL DE FALSOS POSITIVOS | Se recalcula y, si sigue, se pregunta |
+| Imagen o firma, "Es error" | Se queda (marcado "Confirmado por la revisora"); no se pregunta | Se recalcula y, si sigue, se pregunta |
+| Hallazgo de NUEVOS | En el Excel oficial (origen "revisora") | A POR REVISAR: "¿el error sigue?" |
+
 ### Bitácora de visualizaciones
 
 `consolidado/BITACORA_VISUALIZACIONES.json` es la prueba de revisión visual

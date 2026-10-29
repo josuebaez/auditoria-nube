@@ -203,6 +203,24 @@ editable y no modifica el oficial. Solo se editan las celdas amarillas.
 | **POR REVISAR** | Casos que el sistema no puede decidir solo: imágenes repetidas, firmas repetidas dentro de un documento y firmas encimadas. Muestra las dos imágenes lado a lado. En **DICTAMEN** se elige *Es error* o *No es error*. |
 | **NUEVOS** | Para anotar errores que el sistema no detectó: se elige el archivo y el punto del catálogo en listas, y se escribe la página, qué está mal y qué corregir. El folio se llena solo. |
 
+**Subir el Excel ya llenado.** Cuando la revisora termina, quien opera el
+sistema lo sube:
+
+```
+python oficina.py revision --cliente ases --lote S4 --version v02 --archivo "D:/revision/REVISION_ASES_MATERIAL_S4_V02.xlsx"
+```
+
+- Primero se revisa que esté bien llenado. Si una fila tiene un problema (por
+  ejemplo, en NUEVOS falta "qué está mal"), dice cuál y **no sube nada**.
+- Las decisiones se aplican en la siguiente versión. Para aplicarlas ya en la
+  misma versión, se agrega `--reconsolidar` y llega un Excel nuevo.
+- **Es error**: sigue como hallazgo y ya no se vuelve a preguntar. **No es
+  error**: se quita y queda anotado en CONTROL DE FALSOS POSITIVOS. Los de
+  **NUEVOS** aparecen en el Excel oficial como hallazgos.
+- Cada decisión vale mientras el documento no cambie. Si cambia, el sistema
+  vuelve a preguntar (por ejemplo: "¿el error sigue?").
+- Lo que se deje sin dictamen se vuelve a preguntar en la siguiente versión.
+
 **Cómo se revisan las imágenes repetidas:** se compara cada imagen contra
 todas las del lote (cualquier proveedor, folio o documento, incluso dentro del
 mismo documento) y se reconoce aunque esté en otro tamaño. No cuentan la
