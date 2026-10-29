@@ -3,9 +3,10 @@
 #
 #   ./build_push.sh <Motor.zip | carpeta-del-motor> [etiqueta]
 #
-# La etiqueta por omisión es la huella del Motor (así la imagen y el paquete
-# que sube la oficina se reconocen). Después:
-#   cd ../infra && terraform apply -var imagen_tag=<etiqueta>
+# La etiqueta por omisión es <huella del Motor>-w<huella del trabajador>: cambia si cambia el Motor
+# o el código de esta carpeta, y el repositorio no deja reescribirla (etiquetas inmutables). Si ya
+# existe, no se vuelve a subir. La etiqueta queda en ../infra/imagen.auto.tfvars; después:
+#   cd ../infra && terraform apply
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -29,13 +30,29 @@ find motor -name '__MACOSX' -prune -exec rm -rf {} + ; find motor -name '._*' -d
 rm -rf _tmp_motor
 
 HUELLA="$(python3 auditor/huella.py motor)"
-ETIQUETA="${2:-$(echo "$HUELLA" | sed 's/sha256://')}"
-echo "Motor: $HUELLA  →  imagen $REPO:$ETIQUETA"
+TRABAJADOR="$(python3 - <<'PY'
+import hashlib
+from pathlib import Path
+h = hashlib.sha256()
+archivos = [p for p in Path("auditor").rglob("*") if p.is_file() and "__pycache__" not in p.parts]
+for p in sorted(archivos + [Path("Dockerfile"), Path("requirements.txt"), Path("parche_motor.py")]):
+    h.update(p.as_posix().encode() + b"\0" + p.read_bytes().replace(b"\r\n", b"\n") + b"\0")
+print(h.hexdigest()[:8])
+PY
+)"
+ETIQUETA="${2:-$(echo "$HUELLA" | sed 's/sha256://')-w$TRABAJADOR}"
+echo "Motor: $HUELLA · trabajador: $TRABAJADOR  →  imagen $REPO:$ETIQUETA"
 
-aws ecr get-login-password --region "$REGION" | docker login --username AWS --password-stdin "${REPO%%/*}"
-docker build --platform linux/amd64 -t "$REPO:$ETIQUETA" .
-docker push "$REPO:$ETIQUETA"
+if aws ecr describe-images --region "$REGION" --repository-name "${REPO#*/}" \
+     --image-ids imageTag="$ETIQUETA" >/dev/null 2>&1; then
+  echo "La imagen $ETIQUETA ya está publicada: no se vuelve a subir."
+else
+  aws ecr get-login-password --region "$REGION" | docker login --username AWS --password-stdin "${REPO%%/*}"
+  docker build --platform linux/amd64 -t "$REPO:$ETIQUETA" .
+  docker push "$REPO:$ETIQUETA"
+fi
 rm -rf motor
 
+echo "imagen_tag = \"$ETIQUETA\"" > ../infra/imagen.auto.tfvars
 echo
-echo "Listo. Ahora: (cd ../infra && terraform apply -var imagen_tag=$ETIQUETA)"
+echo "Listo. Etiqueta guardada en infra/imagen.auto.tfvars. Ahora: (cd ../infra && terraform apply)"

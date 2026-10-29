@@ -13,3 +13,7 @@ __pycache__/
 worker/_tmp_motor/
 .venv/
 *.zip
+infra/estado/.terraform/
+infra/estado/*.tfstate*
+infra/estado/.terraform.lock.hcl
+infra/imagen.auto.tfvars

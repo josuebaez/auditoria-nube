@@ -31,10 +31,10 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from comun import Oficina, ahora, consola_utf8, consultar, imprimir_json, valor
-from huella import huella_motor
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "worker"))
 from auditor import perfil as PERFIL  # noqa: E402  (mismo código que usa el trabajador)
+from auditor.huella import huella_motor  # noqa: E402  (la misma huella que calcula la imagen)
 
 # Lo que viaja en referencias.tar.gz (rutas relativas a $FABRICA_DATA).
 # credenciales/ y cache/ NUNCA salen de la oficina.

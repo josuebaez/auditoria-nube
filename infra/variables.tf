@@ -101,9 +101,9 @@ variable "bedrock_max_registros" {
 # Cómputo
 # --------------------------------------------------------------------------
 variable "imagen_tag" {
-  description = "Etiqueta de la imagen del trabajador en ECR (la escribe worker/build_push.sh)."
+  description = "Etiqueta de la imagen del trabajador en ECR. worker/build_push.sh la guarda en imagen.auto.tfvars, así cualquier terraform apply posterior la conserva."
   type        = string
-  default     = "latest"
+  default     = "sin-imagen"
 }
 
 variable "tipos_instancia" {

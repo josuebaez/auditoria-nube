@@ -3,7 +3,7 @@
 La oficina calcula la huella de su Motor local y la escribe en el manifiesto
 del paquete; el trabajador la compara con la de su imagen y se niega a
 auditar si no coinciden (evita hallazgos falsos por versiones distintas).
-El mismo archivo vive en oficina/huella.py: si se cambia uno, cambiar el otro.
+La oficina usa este mismo archivo (oficina.py lo importa de aquí): hay una sola huella.
 """
 from __future__ import annotations
 

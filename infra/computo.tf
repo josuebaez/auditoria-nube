@@ -68,6 +68,23 @@ resource "aws_launch_template" "trabajador" {
     http_put_response_hop_limit = 2
   }
 
+  # Cuando AWS va a reclamar una máquina Spot (aviso de ~2 min), ECS detiene el contenedor con
+  # SIGTERM y el trabajador devuelve su tarea a la cola en ese momento (auditor/main.py), en vez
+  # de que la tarea espere a que venza su visibilidad. AWS Batch exige el formato MIME multipart.
+  user_data = base64encode(<<-EOT
+    MIME-Version: 1.0
+    Content-Type: multipart/mixed; boundary="==LIMITE=="
+
+    --==LIMITE==
+    Content-Type: text/x-shellscript; charset="us-ascii"
+
+    #!/bin/bash
+    echo ECS_ENABLE_SPOT_INSTANCE_DRAINING=true >> /etc/ecs/ecs.config
+
+    --==LIMITE==--
+  EOT
+  )
+
   tag_specifications {
     resource_type = "instance"
     tags = {
@@ -98,6 +115,10 @@ resource "aws_batch_compute_environment" "spot" {
       launch_template_id = aws_launch_template.trabajador.id
       version            = aws_launch_template.trabajador.latest_version
     }
+    # Amazon Linux 2023 optimizado para ECS (el AL2 por omisión está por quedar sin soporte).
+    ec2_configuration {
+      image_type = "ECS_AL2023"
+    }
     tags = {
       Name        = "${local.p}-trabajador-spot"
       Proyecto    = var.proyecto
@@ -127,6 +148,10 @@ resource "aws_batch_compute_environment" "bajo_demanda" {
     launch_template {
       launch_template_id = aws_launch_template.trabajador.id
       version            = aws_launch_template.trabajador.latest_version
+    }
+    # Amazon Linux 2023 optimizado para ECS (el AL2 por omisión está por quedar sin soporte).
+    ec2_configuration {
+      image_type = "ECS_AL2023"
     }
     tags = {
       Name       = "${local.p}-trabajador-demanda"

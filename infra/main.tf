@@ -1,3 +1,18 @@
+# Avisos en cada plan (no detienen el despliegue).
+check "imagen_publicada" {
+  assert {
+    condition     = var.imagen_tag != "sin-imagen"
+    error_message = "Aún no hay imagen del trabajador: correr worker/build_push.sh <Motor> y después terraform apply. Sin imagen, las máquinas no pueden arrancar."
+  }
+}
+
+check "bedrock_misma_region" {
+  assert {
+    condition     = local.bedrock_region == var.region
+    error_message = "bedrock_region (${local.bedrock_region}) es distinta de region (${var.region}). Los trabajos por lotes de Bedrock leen y escriben en el bucket del cliente, que debe estar en la misma región que el trabajo: confirmarlo antes de usar regiones distintas."
+  }
+}
+
 data "aws_caller_identity" "actual" {}
 data "aws_partition" "actual" {}
 

@@ -1,5 +1,5 @@
 terraform {
-  required_version = ">= 1.6"
+  required_version = ">= 1.10"
   required_providers {
     aws = {
       source  = "hashicorp/aws"
@@ -11,14 +11,9 @@ terraform {
     }
   }
 
-  # Estado remoto recomendado: un bucket S3 con bloqueo. Descomentar y llenar
-  # antes del primer `apply` de producción.
-  # backend "s3" {
-  #   bucket       = "<bucket-de-estado-terraform>"
-  #   key          = "auditoria-nube/terraform.tfstate"
-  #   region       = "us-east-1"
-  #   use_lockfile = true
-  # }
+  # Estado en la nube (bucket cifrado, con historial y bloqueo). Los datos del bucket van en
+  # backend.hcl, que genera infra/estado/:  terraform init -backend-config=backend.hcl
+  backend "s3" {}
 }
 
 provider "aws" {

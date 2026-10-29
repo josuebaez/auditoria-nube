@@ -36,13 +36,34 @@ MANEJADORES: Dict[str, Callable] = {
 }
 
 _DETENER = False
+_EN_CURSO: Dict[str, Any] = {}  # {"nube": Nube, "msg": mensaje} de la tarea que se está ejecutando
+
+
+class Detenido(BaseException):
+    """La máquina se va a apagar: la tarea en curso ya se devolvió a la cola. Hereda de
+    BaseException para que ningún «except Exception» de las tareas la detenga."""
 
 
 def _al_terminar(signum, frame):  # noqa: ARG001
-    # AWS avisa ~2 min antes de recuperar una instancia Spot (SIGTERM al contenedor).
+    # Con ECS_ENABLE_SPOT_INSTANCE_DRAINING (infra/computo.tf), al aviso de AWS de que va a
+    # recuperar la máquina Spot, ECS manda SIGTERM y da ~30 s antes de matar el contenedor: no
+    # alcanza para terminar la tarea. Se devuelve a la cola para que otra máquina la tome ya, en
+    # vez de esperar a que venza su visibilidad. Repetirla es seguro (las tareas son idempotentes).
     global _DETENER
     _DETENER = True
-    print("Señal de término recibida: se termina la tarea en curso y no se toma otra.", flush=True)
+    en_curso = dict(_EN_CURSO)
+    if not en_curso:
+        print("Señal de término recibida: no hay tarea en curso; el trabajador termina.", flush=True)
+        return
+    try:
+        nube, msg = en_curso["nube"], en_curso["msg"]
+        nube.sqs.change_message_visibility(QueueUrl=nube.cfg.cola_tareas, ReceiptHandle=msg["ReceiptHandle"],
+                                           VisibilityTimeout=0)
+        print("Señal de término recibida: la tarea en curso vuelve a la cola.", flush=True)
+    except Exception as e:  # noqa: BLE001
+        print(f"Señal de término recibida; no se pudo devolver la tarea ({e}): volverá al vencer su visibilidad.",
+              flush=True)
+    raise Detenido()
 
 
 def procesar(nube: Nube, msg: Dict[str, Any]) -> None:
@@ -55,7 +76,7 @@ def procesar(nube: Nube, msg: Dict[str, Any]) -> None:
     print(f"→ {tipo} {tid} (intento {intento})", flush=True)
 
     if nube.tarea_estado(tid) == "terminada":
-        print(f"  ya estaba terminada; se descarta el duplicado", flush=True)
+        print("  ya estaba terminada; se descarta el duplicado", flush=True)
         nube.borrar(msg)
         return
     if tipo not in MANEJADORES:
@@ -76,6 +97,7 @@ def procesar(nube: Nube, msg: Dict[str, Any]) -> None:
     nube.tarea_marcar(tid, "en_proceso", intento=str(intento))
     dir_tarea = nube.cfg.trabajo_dir / tid
     t0 = time.time()
+    _EN_CURSO.update(nube=nube, msg=msg)
     try:
         with nube.latido(msg):
             res = MANEJADORES[tipo](nube, tarea, dir_tarea)
@@ -101,6 +123,7 @@ def procesar(nube: Nube, msg: Dict[str, Any]) -> None:
                                  "reintentara": True})
         print(f"  error (se reintentará): {detalle}", flush=True)
     finally:
+        _EN_CURSO.clear()
         shutil.rmtree(dir_tarea, ignore_errors=True)
 
 
@@ -117,7 +140,10 @@ def main() -> int:
                 print("Cola vacía: el trabajador termina.", flush=True)
                 return 0
             continue
-        procesar(nube, msg)
+        try:
+            procesar(nube, msg)
+        except Detenido:
+            return 0  # la tarea ya volvió a la cola; AWS apaga la máquina
         vacio_desde = time.time()
     return 0
 

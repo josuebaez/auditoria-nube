@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import collections
 import csv
+import datetime as dt
 import gzip
 import io
 import json
@@ -533,7 +534,7 @@ def _hoja_info(wb, m: Dict[str, Any], nube: Nube, fuentes: Dict[str, Any], resum
         ("Catálogo (perfil)", P().ref), ("Descripción", P().get("descripcion", "")),
         ("Cliente", nube.cfg.cliente_nombre), ("Lote / versión", f"{m['lote']} / {m['version']}"),
         ("Versión previa", m.get("version_previa") or "—"), ("Motor (huella)", m.get("motor_huella", "")),
-        ("Modelo", nube.cfg.modelo_id), ("Generado (UTC)", __import__("datetime").datetime.utcnow().isoformat(timespec="minutes")),
+        ("Modelo", nube.cfg.modelo_id), ("Generado (UTC)", dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M")),
         ("Archivos / folios", f"{resumen['archivos']} / {resumen['folios']}"),
         ("Hallazgos / masivos", f"{resumen['hallazgos']} / {resumen['masivos']}"),
     ]

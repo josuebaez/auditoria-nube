@@ -1,0 +1,8 @@
+# Lo necesario para correr las pruebas (no se instala en la nube ni en la oficina).
+#   pip install -r pruebas/requirements.txt
+-r ../worker/requirements.txt
+-r ../oficina/requirements.txt
+pytest>=8
+moto[s3,sqs,dynamodb]>=5
+# Solo para prueba_local.py (genera los PDF de ejemplo)
+reportlab>=4

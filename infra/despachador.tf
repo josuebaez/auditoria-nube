@@ -103,6 +103,14 @@ resource "aws_lambda_function" "despachador" {
   depends_on = [aws_cloudwatch_log_group.despachador]
 }
 
+# Sin reintentos automáticos de la invocación: el despachador ya corre cada minuto, y un reintento
+# se encimaría con la ejecución siguiente (doble revisión de la cola).
+resource "aws_lambda_function_event_invoke_config" "despachador" {
+  function_name                = aws_lambda_function.despachador.function_name
+  maximum_retry_attempts       = 0
+  maximum_event_age_in_seconds = 60
+}
+
 resource "aws_cloudwatch_event_rule" "cada_minuto" {
   name                = "${local.p}-despachador"
   schedule_expression = "rate(1 minute)"

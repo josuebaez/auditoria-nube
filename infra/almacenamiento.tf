@@ -2,8 +2,9 @@
 # Registro de la imagen del trabajador
 # --------------------------------------------------------------------------
 resource "aws_ecr_repository" "trabajador" {
-  name                 = "${local.p}-trabajador"
-  image_tag_mutability = "MUTABLE"
+  name = "${local.p}-trabajador"
+  # La etiqueta es la huella del Motor: una vez publicada no se puede reescribir con otro contenido.
+  image_tag_mutability = "IMMUTABLE"
   force_delete         = false
   image_scanning_configuration {
     scan_on_push = true

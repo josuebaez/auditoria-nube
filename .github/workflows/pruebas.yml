@@ -1,0 +1,36 @@
+# Revisión automática en cada cambio: pruebas simuladas (sin AWS ni Motor) y validación de Terraform.
+name: Pruebas
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  python:
+    name: Pruebas simuladas
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"   # la misma que la imagen del trabajador
+      - run: pip install -r pruebas/requirements.txt
+      - run: python -m pytest pruebas/prueba_reintentos.py pruebas/prueba_pendientes.py pruebas/prueba_versiones.py -q
+
+  terraform:
+    name: Terraform (formato y validación)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.10.5"
+      - name: Formato
+        run: terraform fmt -check -diff -recursive
+        working-directory: infra
+      - name: Validar infra/
+        run: terraform init -backend=false -input=false && terraform validate
+        working-directory: infra
+      - name: Validar infra/estado/
+        run: terraform init -backend=false -input=false && terraform validate
+        working-directory: infra/estado

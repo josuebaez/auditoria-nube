@@ -256,6 +256,30 @@ def test_reparto_con_registros_desiguales_agrega_un_trozo():
     assert all(sum(tamanos[a:b]) <= 60_000 for a, b in cortes)
 
 
+def test_aviso_de_apagado_devuelve_la_tarea_a_la_cola(nube, monkeypatch):
+    """Spot: al SIGTERM la tarea vuelve a la cola de inmediato (no espera a que venza su visibilidad)."""
+    from auditor import main as W
+    nube.sqs.send_message(QueueUrl=nube.cfg.cola_tareas,
+                          MessageBody=json.dumps({"tipo": "capa1", "task_id": "capa1-x", "lote": LOTE}))
+    msg = nube.recibir()
+    assert nube.recibir() is None                      # mientras se procesa, nadie más la ve
+
+    def tarea_larga(*_):
+        W._al_terminar(15, None)                       # llega el aviso a media tarea
+        raise AssertionError("no debió seguir")
+
+    monkeypatch.setitem(W.MANEJADORES, "capa1", tarea_larga)
+    monkeypatch.setattr(W.perfil, "cargar", lambda *a, **k: None)
+    monkeypatch.setattr(W.perfil, "activar", lambda *a, **k: None)
+    monkeypatch.setattr(W, "_DETENER", False)
+    with pytest.raises(W.Detenido):
+        W.procesar(nube, msg)
+    otra = nube.recibir()                              # otra máquina la toma ya
+    assert otra is not None and json.loads(otra["Body"])["task_id"] == "capa1-x"
+    assert nube.tarea_estado("capa1-x") == "en_proceso"  # no se marcó como error ni como terminada
+    assert not W._EN_CURSO
+
+
 def test_nombre_de_trabajo():
     n = capa2._nombre_job("cliente-largo", "LOTE_CON ESPACIOS Y MUCHO TEXTO" * 3, "v01", "enviar-x", 7)
     assert len(n) <= 63 and n.endswith("-007") and "--" not in n
