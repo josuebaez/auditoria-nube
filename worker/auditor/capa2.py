@@ -83,9 +83,9 @@ def _crear_job(nube: Nube, nombre: str, key_in: str, salida: str, lote: str) -> 
     )["jobArn"]
 
 
-def _avanzar_etapa(nube: Nube, m: Dict[str, Any], etapa: str) -> Optional[Dict[str, Any]]:
-    """Cuenta la tarea; si fue la última, encola la siguiente etapa (una sola vez)."""
-    av = nube.etapa_avanzar(m["lote"], m["version"], etapa)
+def _avanzar_etapa(nube: Nube, m: Dict[str, Any], etapa: str, task_id: str) -> Optional[Dict[str, Any]]:
+    """Cuenta la tarea (una vez por task_id); si fue la última, encola la siguiente etapa (una sola vez)."""
+    av = nube.etapa_avanzar(m["lote"], m["version"], etapa, task_id)
     if av["total"] and av["hechas"] >= av["total"] and nube.etapa_disparar_una_vez(m["lote"], m["version"], etapa):
         sig = nube.etapa_siguiente(m["lote"], m["version"], etapa)
         if sig:
@@ -218,7 +218,7 @@ def preparar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
                         "application/x-ndjson")
     nube.escribir_json(f"{pref_r}/capa2/digests/{tid}.json", digests_nuevos)
 
-    siguiente = _avanzar_etapa(nube, m, "capa2_preparar")
+    siguiente = _avanzar_etapa(nube, m, "capa2_preparar", tid)
     return {"salidas": [f"{_pref_bedrock(m, 'entrada')}/{tid}.jsonl"],
             "metricas": {"pdfs": len(paq.pdfs), "registros": len(registros), "hallazgos_regla": len(reglas),
                          "paginas_imagen": paginas_render,
@@ -490,13 +490,14 @@ def recoger(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, Any
         nube.escribir_json(f"{pref_r}/capa2/errores/{job}.json", errores)
 
     usd = costo_usd(nube.cfg.precios, tok_in, tok_out, tok_cache, lotes)
-    nube.gasto_sumar(usd, tok_in, tok_out, tok_cache, len(criterios) + len(errores))
-    nube.metricas({"CostoModeloUSD": usd, "TokensEntrada": tok_in, "TokensSalida": tok_out,
-                   "PDFsCapa2": len(criterios) + len(errores), "HallazgosCapa2": len(hallazgos),
-                   "ErroresModelo": len(errores)})
+    # En un reintento el gasto ya está sumado: tampoco se repite la métrica (la usa la alarma de gasto diario).
+    if nube.gasto_sumar(usd, tok_in, tok_out, tok_cache, len(criterios) + len(errores), clave=job):
+        nube.metricas({"CostoModeloUSD": usd, "TokensEntrada": tok_in, "TokensSalida": tok_out,
+                       "PDFsCapa2": len(criterios) + len(errores), "HallazgosCapa2": len(hallazgos),
+                       "ErroresModelo": len(errores)})
     if tarea.get("registrado", True):
         nube.job_marcar(job, "recogido")
-    siguiente = _avanzar_etapa(nube, m, "capa2_recoger")
+    siguiente = _avanzar_etapa(nube, m, "capa2_recoger", tarea["task_id"])
     return {"salidas": [f"{pref_r}/capa2/hallazgos/{job}.jsonl"],
             "metricas": {"hallazgos": len(hallazgos), "descartados": len(descartados), "errores": len(errores),
                          "tokens_entrada": tok_in, "tokens_salida": tok_out, "costo_usd": round(usd, 4)},
