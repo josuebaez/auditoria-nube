@@ -1,0 +1,387 @@
+# Manual técnico
+
+Este manual es para quien instala, actualiza o da mantenimiento al sistema.
+Explica cada pieza en lenguaje sencillo y da los pasos exactos. Para el uso
+diario, ver el [Manual de usuario](MANUAL_USUARIO.md).
+
+---
+
+## 1. La idea en una página
+
+El sistema separa el trabajo en dos lugares:
+
+- **La oficina** (una PC con el Motor v3) prepara los PDF, los repara y recibe
+  los resultados.
+- **La nube** (una cuenta de Amazon Web Services, AWS) solo audita.
+
+En la nube **no hay un servidor encendido todo el tiempo**. Cuando llega
+trabajo, se encienden las máquinas necesarias; cuando se acaba, se apagan
+solas. Así, sin lotes, el costo es de unos 5 dólares al mes.
+
+```
+              ┌────────────────────────── NUBE (AWS) ──────────────────────────┐
+              │                                                                 │
+ OFICINA      │  Almacén de       Fila de       Vigilante       Máquinas        │
+ ───────      │  archivos         tareas        (cada minuto)   temporales      │
+ oficina.py ──┼─► (bucket S3) ──► (cola SQS) ──► enciende ─────► revisan los PDF │
+              │                                  máquinas         │             │
+              │                                                   ▼             │
+              │                                  Modelo de IA ◄── segunda       │
+              │                                  (Bedrock)        revisión      │
+              │                                                   │             │
+ NAS ◄────────┼──── Fila de resultados ◄──── Excel oficial ◄──────┘             │
+              │                                                                 │
+              │  Libreta de control (DynamoDB): avance, gasto y cortes          │
+              │  Alarmas y presupuestos: avisan por correo                      │
+              └─────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## 2. Qué hay en cada carpeta
+
+| Carpeta | Para qué sirve |
+|---|---|
+| `infra/` | La "receta" de la nube. Con un comando crea todo en AWS: almacenes, filas, máquinas, permisos, alarmas y presupuestos. Usa la herramienta **Terraform**. |
+| `infra/lambda/` | El **vigilante** (despachador): un pequeño programa que corre cada minuto y decide cuántas máquinas encender. |
+| `worker/` | Lo que lleva dentro cada máquina: el Motor v3 y el código de las dos revisiones y del Excel. Se empaqueta como una **imagen Docker** (una caja cerrada con todo lo necesario para correr). |
+| `worker/auditor/perfiles/` | Los **catálogos de auditoría** en archivos de texto (`.yaml`). Se pueden actualizar sin reconstruir la imagen. |
+| `oficina/` | Los programas de la PC de la oficina: subir, encolar, recibir resultados, monitor, ciclo automático y respaldo. |
+| `pruebas/` | Una prueba completa que simula AWS en la propia PC, sin gastar. |
+| `docs/` | Estos manuales. |
+
+---
+
+## 3. Las piezas de la nube, en palabras simples
+
+| Pieza (nombre en AWS) | Qué es | Detalle |
+|---|---|---|
+| **Almacén por cliente** (S3) | Una carpeta privada en la nube, una por cliente. | Guarda los PDF, los datos de referencia del Motor y los resultados. Está cifrada, no es pública y solo acepta conexiones seguras. Los PDF se borran a los 14 días; los resultados, al año. |
+| **Fila de tareas por cliente** (SQS) | Una lista de pendientes. | La oficina deja tareas; las máquinas las toman. Si una tarea falla 4 veces, pasa a una fila de **fallidas** para revisión. |
+| **Fila de resultados** (SQS) | Buzón de salida. | Las máquinas avisan ahí qué terminaron; la oficina lo lee. Guarda los mensajes 14 días. |
+| **Libreta de control** (DynamoDB) | Una tabla que lleva la cuenta de todo. | Qué tareas terminaron, avance de cada etapa, gasto del día y del mes, trabajos enviados a la IA y cortes de gasto. |
+| **Vigilante** (Lambda + EventBridge) | Un programa que corre cada minuto. | Cuenta las tareas pendientes, enciende máquinas hasta el tope del cliente, revisa si la IA ya terminó y aplica el corte de gasto. |
+| **Máquinas temporales** (AWS Batch con EC2 Spot) | Servidores que existen solo mientras hay trabajo. | Usan "Spot": capacidad sobrante de Amazon, mucho más barata, que Amazon puede reclamar. Si no hay Spot, se usan máquinas normales como respaldo. Si una máquina se pierde, su tarea vuelve a la fila y otra la retoma. |
+| **Modelo de IA** (Amazon Bedrock) | El servicio de Amazon que da acceso al modelo Claude. | Se usa "por lotes": se le manda un paquete grande de PDF y responde horas después a mitad de precio. Con menos de 100 PDF se llama directo. |
+| **Registro de imágenes** (ECR) | Donde se guarda la imagen Docker de las máquinas. | Conserva las 20 más recientes. |
+| **Red privada** (VPC) | La red donde viven las máquinas. | No acepta ninguna conexión de entrada; las máquinas solo salen a servicios de AWS. |
+| **Alarmas** (CloudWatch + SNS) | Avisos por correo. | Tareas fallidas, tareas atoradas más de 2 horas, gasto diario alto, vigilante con errores, resultados sin leer más de 1 hora. |
+| **Presupuestos** (AWS Budgets) | Topes de gasto de AWS. | Uno por cliente y uno para toda la cuenta. Al 100% del cliente se bloquea su acceso a la IA. |
+| **Usuario de la oficina** (IAM) | La identidad con la que la PC se conecta a AWS. | Tiene solo los permisos necesarios. |
+
+### Separación entre clientes
+
+Cada cliente tiene su propio almacén, su propia fila, su propio rol de
+permisos y su propio presupuesto. La máquina que trabaja para un cliente
+**no puede** leer ni escribir nada de otro.
+
+---
+
+## 4. Cómo fluye un lote (detalle)
+
+| # | Dónde | Qué pasa | Programa |
+|---|---|---|---|
+| 1 | Oficina | Se sube la versión: solo los PDF nuevos (se reconocen por su contenido) y los datos de referencia del Motor (plan, universo, registro). Las credenciales y la caché **nunca** salen de la oficina. | `oficina.py subir` |
+| 2 | Oficina | Se crean las tareas de la primera revisión, en grupos de PDF por proveedor. | `oficina.py encolar --capa 1` |
+| 3 | Nube | El vigilante ve las tareas y enciende máquinas. | `infra/lambda/despachador.py` |
+| 4 | Nube | Primera revisión: el Motor corre `cli.py auditar` sin IA. | `worker/auditor/capa1.py` |
+| 5 | Oficina | Se bajan los hallazgos, se repara con el Motor y se sube la versión siguiente (solo lo que cambió). | `ciclo.py` o el asistente Hermes |
+| 6 | Nube | Segunda revisión: se saca el texto de cada PDF (sin encabezados ni pies repetidos), se convierten a imagen solo las páginas con figuras, y todo se manda a la IA por lotes. | `worker/auditor/capa2.py` |
+| 7 | Nube | Validación: cada hallazgo debe traer qué, dónde, contra qué y por qué, y una cita textual que se comprueba contra el PDF. Lo que no cumple va a CONTROL DE FALSOS POSITIVOS. | `capa2.recoger` |
+| 8 | Nube | Se arma el Excel oficial. | `worker/auditor/consolidar.py` |
+| 9 | Oficina | El Excel baja a la NAS. | `oficina.py resultados` |
+
+Los pasos 6, 7 y 8 se encadenan solos: cuando termina la última tarea de una
+etapa, la máquina deja en la fila la tarea de la siguiente.
+
+### La huella del Motor
+
+Cada vez que la oficina sube un paquete, calcula una **huella**: un código
+único que resume exactamente qué versión del Motor y de sus catálogos tiene.
+La imagen de las máquinas lleva la huella de su propio Motor. Si no coinciden,
+la máquina **rechaza** la tarea. Así se evita auditar con un Motor distinto al
+que generó los documentos.
+
+> Consecuencia práctica: **cada vez que se actualiza el Motor en la oficina,
+> hay que reconstruir la imagen** (sección 7).
+
+---
+
+## 5. Instalación desde cero
+
+### 5.1 Lo que se necesita
+
+- Una cuenta de AWS con permisos de administrador (solo para la instalación).
+- En la PC desde donde se instala: **Terraform 1.6 o superior**, **AWS CLI v2**,
+  **Docker** y **Python 3.10 o superior**.
+
+### 5.2 Preparar la cuenta de AWS (una sola vez, en la consola web)
+
+1. **Bedrock → Model access:** habilitar los modelos de Anthropic en la región
+   que se va a usar. Puede pedir llenar un formulario de caso de uso.
+2. **Bedrock → Model catalog → Claude Sonnet 5.5:** copiar el identificador del
+   modelo (o del "perfil de inferencia") que acepte **trabajos por lotes**, y
+   confirmar el precio por lotes. Ese identificador va en `modelo_id`.
+3. **Service Quotas → Amazon Bedrock:** revisar cuántos registros acepta un
+   trabajo por lotes y pedir aumento si hace falta (el pico previsto es de
+   50,000 PDF).
+4. Después de la sección 5.3: **Billing → Cost allocation tags → activar
+   `Cliente`**. Sin esto, los presupuestos por cliente marcan 0.
+
+### 5.3 Crear la nube
+
+```bash
+cd infra
+cp terraform.tfvars.example terraform.tfvars
+```
+
+Editar `terraform.tfvars`:
+
+| Campo | Qué poner |
+|---|---|
+| `region` / `bedrock_region` | Región de AWS. Por ahora, `us-east-1` para las dos. |
+| `correos_operacion` | Correos que reciben todas las alertas. |
+| `modelo_id` | El identificador del paso 5.2. |
+| `precios_modelo` | Precios vigentes del modelo (USD por millón de tokens). |
+| `clientes` | Un bloque por cliente: nombre, límite mensual y diario en USD, máximo de máquinas simultáneas, correos propios y perfil de catálogo. |
+| `max_vcpus_spot` | Capacidad total. 64 = 16 máquinas de 4 procesadores. |
+
+Después:
+
+```bash
+terraform init
+terraform apply
+```
+
+Terraform muestra lo que va a crear y pide confirmar con `yes`. Al terminar,
+llega un correo de AWS a cada dirección de alertas: **hay que aceptarlo** o no
+llegarán avisos.
+
+### 5.4 Construir la imagen de las máquinas
+
+```bash
+cd worker
+./build_push.sh /ruta/Motor_v3.zip
+```
+
+El programa imprime una **etiqueta** (la huella del Motor). Con ella:
+
+```bash
+cd ../infra
+terraform apply -var imagen_tag=<etiqueta>
+```
+
+### 5.5 Preparar la PC de la oficina
+
+```bash
+aws iam create-access-key --user-name auditoria-oficina
+aws configure --profile auditoria          # pegar la llave del paso anterior
+cd oficina
+pip install -r requirements.txt
+cd ../infra && terraform output -json config_oficina > ../oficina/infra.json
+cd ../oficina && cp oficina.example.yaml oficina.yaml
+```
+
+Editar `oficina.yaml`:
+
+| Campo | Qué poner |
+|---|---|
+| `motor_dir` | Carpeta del Motor v3 en esta PC. |
+| `fabrica_data` | Carpeta de datos del Motor (`FABRICA_DATA`). |
+| `carpeta_resultados` | Dónde se guardan los Excel (normalmente la NAS). |
+| `comando_reparar` | Comando de reparación del Motor (para `ciclo.py`). |
+| `respaldo` | Destino en la NAS y aviso si falla. |
+
+Comprobar la conexión:
+
+```bash
+python monitor.py --una-vez
+```
+
+Si el Motor de la oficina corre en Python 3.11 o superior, aplicarle también
+el parche: `python ../worker/parche_motor.py <carpeta-del-motor>`. No cambia
+la huella.
+
+### 5.6 Publicar el catálogo y hacer un lote piloto
+
+```bash
+python oficina.py perfil publicar --archivo ../worker/auditor/perfiles/general-2026-10-15.yaml --vigente
+python ciclo.py --cliente ases --lote PILOTO --pdfs D:/lotes/piloto --periodo <periodo>
+```
+
+Usar un lote pequeño y ya revisado a mano, para comparar.
+
+---
+
+## 6. Tareas de mantenimiento
+
+### Agregar un cliente
+
+1. Agregar su bloque en `infra/terraform.tfvars`.
+2. `terraform apply`
+3. `terraform output -json config_oficina > ../oficina/infra.json`
+4. `python oficina/oficina.py perfil sincronizar` (copia los catálogos a su almacén).
+
+### Cambiar límites de gasto o el número de máquinas
+
+Editar el bloque del cliente en `terraform.tfvars`, `terraform apply` y volver
+a generar `infra.json`.
+
+### Actualizar el catálogo de auditoría
+
+No requiere reconstruir nada. Guía completa en
+[worker/auditor/perfiles/README.md](../worker/auditor/perfiles/README.md).
+
+```bash
+python oficina/oficina.py perfil validar  --archivo worker/auditor/perfiles/<nuevo>.yaml
+python oficina/oficina.py perfil publicar --archivo worker/auditor/perfiles/<nuevo>.yaml --vigente
+python oficina/oficina.py perfil listar
+```
+
+Cada lote queda amarrado al catálogo con que se encoló; un lote nunca cambia
+de catálogo a media corrida.
+
+### Actualizar el Motor
+
+1. Actualizar el Motor en la oficina.
+2. `./worker/build_push.sh <Motor nuevo>` → anota la etiqueta.
+3. `cd infra && terraform apply -var imagen_tag=<etiqueta>`
+
+Mientras no se haga, las máquinas rechazarán los paquetes nuevos con el motivo
+*"versión del Motor distinta"*.
+
+### Quitar un corte de gasto
+
+```bash
+python oficina/oficina.py corte --cliente ases --ver
+python oficina/oficina.py corte --cliente ases --desactivar
+python oficina/oficina.py reanudar --cliente ases --task-id <id>
+```
+
+### Reintentar tareas fallidas
+
+```bash
+python oficina/oficina.py fallidas --cliente ases
+python oficina/oficina.py fallidas --cliente ases --reintentar
+```
+
+---
+
+## 7. Control de gasto
+
+Hay tres frenos, del más rápido al más lento:
+
+1. **Freno propio, en tiempo real.** Cada vez que la IA termina un trabajo, se
+   suma su costo real en la libreta de control. Antes de mandar un lote, se
+   calcula su costo estimado; si con eso se pasa del límite diario o mensual
+   del cliente, la tarea queda **pausada por gasto** y se avisa por correo. El
+   vigilante tampoco enciende máquinas para ese cliente.
+2. **Presupuesto de AWS por cliente.** Al llegar al 100% del mes, AWS bloquea
+   automáticamente el acceso del cliente a la IA.
+3. **Presupuesto de toda la cuenta.** Suma de los límites de todos los clientes
+   más 10%. Avisa al 50% y al 100% del gasto real, y al 90% del gasto
+   proyectado.
+
+> El cobro de la IA puede llegar sin la etiqueta del cliente, y las máquinas se
+> comparten entre clientes. Por eso el freno 1 es el que realmente controla el
+> gasto por cliente; el 2 es un respaldo.
+
+### Costos fijos
+
+Sin lotes, unos **5 dólares al mes** (alarmas, almacenamiento de la imagen,
+registros). El vigilante y la libreta de control quedan dentro de la capa
+gratuita de AWS. Casi todo el costo variable es la IA.
+
+---
+
+## 8. Monitoreo y avisos
+
+| Herramienta | Uso |
+|---|---|
+| `python oficina/monitor.py` | Tablero en vivo: clientes, máquinas, lotes, trabajos de IA y alertas. |
+| `python oficina/monitor.py --demo` | Tablero con datos de ejemplo, sin conectarse a AWS. |
+| `python oficina/oficina.py costos` | Gasto de la IA por cliente. Con `--cost-explorer`, lo facturado por AWS (cuesta 1 centavo de dólar por consulta). |
+| Correos de alerta | Ver la tabla de alarmas en la sección 3. |
+| Registros (logs) | En AWS CloudWatch, grupo `/aws/batch/auditoria` (máquinas) y `/aws/lambda/auditoria-despachador` (vigilante). Se guardan 30 días. El registro de cada tarea de la primera revisión también queda en el almacén, en `resultados/<lote>/<versión>/capa1/registros/`. |
+
+---
+
+## 9. Respaldo de la PC de la oficina
+
+`oficina/respaldo.py` copia cada noche a la NAS lo que no se puede volver a
+generar: bases de datos del Motor y del panel (copiadas de forma segura aunque
+estén en uso), configuración, planes, universos y catálogos congelados. No
+copia PDF, caché ni credenciales. Verifica cada respaldo y conserva 7
+diarios, 4 semanales y 12 mensuales.
+
+Cómo programarlo y cómo restaurar: [oficina/RESPALDO.md](../oficina/RESPALDO.md).
+Conviene probar una restauración una vez al mes.
+
+---
+
+## 10. Seguridad
+
+- **Nada es público.** Los almacenes bloquean el acceso público, están cifrados
+  y solo aceptan conexiones seguras.
+- **Las máquinas no aceptan conexiones de entrada.** Solo salen hacia AWS.
+- **Permisos mínimos.** Cada pieza tiene solo los permisos que usa; la máquina
+  de un cliente no ve nada de otro.
+- **Las credenciales del Motor no salen de la oficina.** El paquete excluye
+  `credenciales/`, `cache/` y sesiones.
+- **Archivos que no se suben al repositorio** (están en `.gitignore`):
+  `terraform.tfvars`, el estado de Terraform, `oficina.yaml`, `infra.json`,
+  la bitácora de resultados y la carpeta del Motor.
+- **Llave de acceso de la oficina:** no se guarda en Terraform. Se crea a mano
+  y se recomienda rotarla periódicamente, o mejor, usar IAM Identity Center.
+
+---
+
+## 11. Pruebas
+
+```bash
+pip install moto pytest boto3 pyyaml openpyxl pymupdf
+python pruebas/prueba_local.py
+```
+
+Simula AWS completo en la PC y recorre dos versiones de un lote: publicar
+catálogos, subir, primera revisión con el Motor real, segunda revisión con una
+IA simulada, Excel y comparativo. No gasta nada.
+
+También conviene correr, después de cambiar algo en `infra/`:
+
+```bash
+cd infra && terraform validate
+```
+
+---
+
+## 12. Solución de problemas
+
+| Síntoma | Causa probable | Solución |
+|---|---|---|
+| Tareas rechazadas por *"versión del Motor distinta"* | Se actualizó el Motor en la oficina pero no la imagen. | Sección 6, *Actualizar el Motor*. |
+| *"el Motor no encontró plan.jsonl/universe.jsonl"* | El `--periodo` no coincide con la carpeta del Motor. | Revisar `meses/<periodo>/trabajo/` dentro de `fabrica_data`. |
+| Tareas que no avanzan y no se encienden máquinas | El vigilante falló, o el cliente está en corte de gasto. | Ver la alarma *despachador-errores* y `oficina.py corte --ver`. |
+| Máquinas "RUNNABLE" que no arrancan | No hay capacidad Spot o se llegó al tope de procesadores. | Esperar, o subir `max_vcpus_spot` / `max_vcpus_bajo_demanda`. |
+| Presupuestos por cliente en 0 | La etiqueta `Cliente` no está activada en facturación. | Paso 4 de la sección 5.2. |
+| No llegan correos de alerta | No se aceptó el correo de confirmación de AWS. | Reenviar la suscripción desde la consola de SNS. |
+| Excel sin texto rojo | Se abrió o guardó con LibreOffice. | Volver a bajarlo y abrirlo con Excel. |
+
+---
+
+## 13. Pendiente de confirmar en AWS real
+
+- El formato exacto de las respuestas de los trabajos por lotes de Bedrock para
+  Claude Sonnet 5.5.
+- Las cuotas de Bedrock de la cuenta y los tiempos reales de los lotes.
+- El funcionamiento de los presupuestos y del corte automático (requieren
+  facturación real).
+- **Región:** Bedrock exige que el almacén esté en la misma región que el
+  trabajo por lotes. Mientras no se confirme Claude en Querétaro
+  (`mx-central-1`), todo debe ir en `us-east-1`.
+- Los nombres de los campos del espejo en el Motor
+  (`worker/auditor/referencias.py`, sección `CAMPOS`).
+- Las equivalencias de los puntos 36 a 42 del Motor con el catálogo de la
+  revisora (`equivalencias_motor` en el perfil).
+- Las diferencias entre el catálogo del 15-oct y la skill (columnas H e I y
+  masivos en la fila).

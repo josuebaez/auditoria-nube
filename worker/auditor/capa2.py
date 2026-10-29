@@ -1,0 +1,466 @@
+"""Capa 2: lectura con Claude (Bloques 3 y 4 + puntos visuales) en Bedrock.
+
+Tres tareas encadenadas:
+
+  capa2_preparar  (una por grupo de PDF)  extrae texto, quita boilerplate,
+                  aplica reglas deterministas (pto 41), renderiza solo las
+                  páginas visuales nuevas y escribe los registros JSONL.
+  capa2_enviar    (una por lote/versión)  junta los registros y crea los
+                  trabajos de inferencia por lotes de Bedrock (o llama bajo
+                  demanda si son menos del mínimo de la cuota).
+  capa2_recoger   (una por trabajo)       la encola el despachador cuando el
+                  trabajo termina: valida cada hallazgo (cinco preguntas y
+                  cita literal) y registra el gasto.
+
+Cuando la última tarea de una etapa termina, el propio trabajador encola la
+siguiente (tabla de control, etapa_disparar_una_vez).
+"""
+from __future__ import annotations
+
+import base64
+import gzip
+import json
+import re
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+from . import extraccion as EX
+from . import fuentes as FU
+from .nube import Nube
+from .perfil import P
+from .paquete import PaqueteRechazado, materializar, prefijo_resultados
+from .referencias import Referencias
+
+TOKENS_POR_IMAGEN = 1500
+CHARS_POR_TOKEN = 3.5
+
+
+class CorteGasto(Exception):
+    """El cliente alcanzó su límite: la tarea se pausa, no se reintenta sola."""
+
+
+# ---------------------------------------------------------------- utilidades
+def sistema() -> str:
+    return P().sistema()
+
+
+def costo_usd(precios: Dict[str, float], tok_in: int, tok_out: int, tok_cache: int, lotes: bool) -> float:
+    usd = (tok_in * precios["entrada"] + tok_out * precios["salida"]
+           + tok_cache * precios.get("cache_lectura", 0)) / 1e6
+    return usd * (precios.get("descuento_lotes", 0.5) if lotes else 1.0)
+
+
+def _pref_bedrock(m: Dict[str, Any], carpeta: str) -> str:
+    return f"bedrock/{carpeta}/{m['lote']}/{m['version']}"
+
+
+def _nombre_job(cliente: str, lote: str, version: str, n: int) -> str:
+    base = f"aud-{cliente}-{lote}-{version}-{n:03d}-{int(time.time()) % 100000}"
+    return re.sub(r"[^a-zA-Z0-9\-]", "-", base)[:63]
+
+
+def _avanzar_etapa(nube: Nube, m: Dict[str, Any], etapa: str) -> Optional[Dict[str, Any]]:
+    """Cuenta la tarea; si fue la última, encola la siguiente etapa (una sola vez)."""
+    av = nube.etapa_avanzar(m["lote"], m["version"], etapa)
+    if av["total"] and av["hechas"] >= av["total"] and nube.etapa_disparar_una_vez(m["lote"], m["version"], etapa):
+        sig = nube.etapa_siguiente(m["lote"], m["version"], etapa)
+        if sig:
+            nube.encolar(sig)
+            return sig
+    return None
+
+
+def _texto_respuesta(model_output: Dict[str, Any]) -> str:
+    return "".join(b.get("text", "") for b in model_output.get("content", []) if b.get("type") == "text")
+
+
+def _json_de(texto: str) -> Dict[str, Any]:
+    t = texto.strip()
+    t = re.sub(r"^```(json)?|```$", "", t, flags=re.M).strip()
+    i, j = t.find("{"), t.rfind("}")
+    if i < 0 or j < i:
+        raise ValueError("la respuesta no trae JSON")
+    return json.loads(t[i:j + 1])
+
+
+# ----------------------------------------------------------------- preparar
+def preparar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, Any]:
+    paq = materializar(nube, tarea["manifiesto"], tarea["archivos"], dir_tarea)
+    m = paq.manifiesto
+    refs = Referencias(paq.datos, paq.periodo)
+    perfil = P()
+    cfg_r = perfil.get("render")
+    max_chars = int(perfil.get("max_caracteres_por_pdf", 26000))
+    reglas_perfil = perfil.reglas
+    fuentes = FU.cargar(perfil, paq.datos)
+    pref_r = prefijo_resultados(m)
+
+    # Digests de páginas ya revisadas en la versión previa (solo imágenes nuevas).
+    vistos: set = set()
+    if m.get("version_previa"):
+        for o in nube.listar(f"resultados/{m['lote']}/{m['version_previa']}/capa2/digests/"):
+            try:
+                vistos.update(nube.leer_json(o["Key"]))
+            except Exception:  # noqa: BLE001
+                pass
+
+    sis = sistema()
+    registros: List[str] = []
+    mapa: Dict[str, Dict[str, Any]] = {}
+    reglas: List[Dict[str, Any]] = []
+    digests_nuevos: List[str] = []
+    paginas_render = 0
+
+    for nombre, ruta in sorted(paq.pdfs.items()):
+        info = m["archivos"][nombre]
+        try:
+            doc = EX.extraer(ruta, nombre)
+        except Exception as e:  # noqa: BLE001 - PDF dañado: lo reporta la capa 1 (pto 16)
+            reglas.append({"origen": "regla", "punto": 16, "archivo": nombre, "pagina": "documento",
+                           "defecto": "PDF ilegible", "cita": "", "detectado": f"El PDF no abre: {e}",
+                           "contraste": "Apertura del archivo", "porque": "Un PDF ilegible no sustenta nada.",
+                           "accion": "Regenerar el PDF dañado."})
+            continue
+        nube.escribir_bytes(f"{_pref_bedrock(m, 'textos')}/{info['sha256']}.json.gz",
+                            gzip.compress(json.dumps(doc.dict(), ensure_ascii=False).encode("utf-8")),
+                            "application/gzip")
+        ficha = refs.ficha(nombre, info.get("proveedor", ""))
+        for h in EX.aplicar_reglas(doc, reglas_perfil):
+            reglas.append({**h, "archivo": nombre})
+        contexto_fuentes, con_fuentes = "", []
+        for fnombre, fuente in fuentes.items():
+            if not fuente.hay_datos:
+                continue
+            f = fuente.ficha(ficha.get("folio", ""), ficha.get("uuid", ""))
+            if f:
+                con_fuentes.append(fnombre)
+                contexto_fuentes += f"\n\nGOBERNANZA ESPEJO DEL FOLIO ({fnombre}):\n{fuente.texto_contexto(f)}"
+            else:
+                contexto_fuentes += f"\n\nSIN GOBERNANZA ESPEJO para este folio ({fnombre}): no evalúes sus puntos."
+
+        visuales = EX.paginas_visuales(doc, int(cfg_r["min_dibujos_para_diagrama"]))
+        imagenes: List[Tuple[int, bytes]] = []
+        if visuales:
+            renders = EX.render(ruta, visuales[: int(cfg_r["max_paginas_por_pdf"]) * 2],
+                                int(cfg_r["dpi"]), int(cfg_r["calidad_jpeg"]))
+            for n, jpg in renders.items():
+                d = EX.digest(jpg)
+                if d in vistos:
+                    continue
+                imagenes.append((n, jpg))
+                digests_nuevos.append(d)
+                if len(imagenes) >= int(cfg_r["max_paginas_por_pdf"]):
+                    break
+        paginas_render += len(imagenes)
+
+        texto = doc.texto_limpio(max_chars)
+        datos_espejo = "\n".join(f"- {k}: {v}" for k, v in ficha.items() if v)
+        usuario = (f"ARCHIVO: {nombre}\n"
+                   f"PROVEEDOR (carpeta): {info.get('proveedor', '')}\n"
+                   f"PÁGINAS: {len(doc.paginas)}\n\n"
+                   f"DATOS DEL ESPEJO DEL FOLIO (Gobernanza normal, contraste):\n"
+                   f"{datos_espejo or '- (sin datos de espejo)'}{contexto_fuentes}\n\n"
+                   f"PÁGINAS QUE VIENEN COMO IMAGEN: "
+                   f"{', '.join(str(n) for n, _ in imagenes) or 'ninguna (no reportes puntos visuales)'}\n\n"
+                   f"TEXTO DEL DOCUMENTO (sin encabezados ni pies repetidos):\n{texto}")
+        contenido: List[Dict[str, Any]] = []
+        for n, jpg in imagenes:
+            contenido.append({"type": "text", "text": f"Imagen de la página {n}:"})
+            contenido.append({"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
+                                                          "data": base64.b64encode(jpg).decode()}})
+        contenido.append({"type": "text", "text": usuario})
+
+        rid = f"{info['sha256'][:24]}"
+        registros.append(json.dumps({"recordId": rid, "modelInput": {
+            "anthropic_version": "bedrock-2023-05-31",
+            "max_tokens": int(perfil.get("max_tokens_salida", 2500)),
+            "temperature": 0,
+            "system": sis,
+            "messages": [{"role": "user", "content": contenido}],
+        }}, ensure_ascii=False))
+        mapa[rid] = {"archivo": nombre, "sha256": info["sha256"], "proveedor": info.get("proveedor", ""),
+                     "folio": ficha.get("folio", ""), "paginas_imagen": [n for n, _ in imagenes],
+                     "con_fuentes": con_fuentes, "perfil": perfil.ref,
+                     "tokens_estimados": int((len(sis) + len(usuario)) / CHARS_POR_TOKEN)
+                     + TOKENS_POR_IMAGEN * len(imagenes)}
+
+    tid = tarea["task_id"]
+    if registros:
+        nube.escribir_bytes(f"{_pref_bedrock(m, 'entrada')}/{tid}.jsonl",
+                            ("\n".join(registros) + "\n").encode("utf-8"), "application/x-ndjson")
+    nube.escribir_json(f"{_pref_bedrock(m, 'mapas')}/{tid}.json", mapa)
+    nube.escribir_bytes(f"{pref_r}/capa2/reglas/{tid}.jsonl",
+                        "".join(json.dumps(h, ensure_ascii=False) + "\n" for h in reglas).encode("utf-8"),
+                        "application/x-ndjson")
+    nube.escribir_json(f"{pref_r}/capa2/digests/{tid}.json", digests_nuevos)
+
+    siguiente = _avanzar_etapa(nube, m, "capa2_preparar")
+    return {"salidas": [f"{_pref_bedrock(m, 'entrada')}/{tid}.jsonl"],
+            "metricas": {"pdfs": len(paq.pdfs), "registros": len(registros), "hallazgos_regla": len(reglas),
+                         "paginas_imagen": paginas_render,
+                         "tokens_estimados": sum(x["tokens_estimados"] for x in mapa.values())},
+            "siguiente": siguiente}
+
+
+# ------------------------------------------------------------------- enviar
+def _mapas(nube: Nube, m: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
+    mapa: Dict[str, Dict[str, Any]] = {}
+    for o in nube.listar(f"{_pref_bedrock(m, 'mapas')}/"):
+        mapa.update(nube.leer_json(o["Key"]))
+    return mapa
+
+
+def enviar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, Any]:
+    from .paquete import leer_manifiesto  # evita bajar PDF: aquí no se necesitan
+    m = leer_manifiesto(nube, tarea["manifiesto"])
+    mapa = _mapas(nube, m)
+    entradas = [o["Key"] for o in nube.listar(f"{_pref_bedrock(m, 'entrada')}/") if o["Key"].endswith(".jsonl")]
+    total = len(mapa)
+    if not total:
+        nube.etapa_definir(m["lote"], m["version"], "capa2_recoger", 0, {})
+        sig = _encolar_consolidar(nube, m, tarea)
+        return {"salidas": [], "metricas": {"registros": 0}, "siguiente": sig}
+
+    tok_est = sum(v["tokens_estimados"] for v in mapa.values())
+    lotes = total >= nube.cfg.bedrock_min
+    est = costo_usd(nube.cfg.precios, tok_est, total * 1200, 0, lotes)
+    gasto = nube.gasto()
+    if nube.cfg.limite_mensual and gasto["mes"] + est > nube.cfg.limite_mensual:
+        raise CorteGasto(f"gasto del mes USD {gasto['mes']:.2f} + estimado USD {est:.2f} "
+                         f"supera el límite USD {nube.cfg.limite_mensual:.2f}")
+    if nube.cfg.limite_diario and gasto["dia"] + est > nube.cfg.limite_diario:
+        raise CorteGasto(f"gasto del día USD {gasto['dia']:.2f} + estimado USD {est:.2f} "
+                         f"supera el límite diario USD {nube.cfg.limite_diario:.2f}")
+
+    dir_tarea.mkdir(parents=True, exist_ok=True)
+    if not lotes:
+        return _bajo_demanda(nube, m, tarea, entradas, dir_tarea, total)
+
+    # Juntar registros en trozos (máx. registros y ~900 MB por archivo).
+    trozos: List[Path] = []
+    actual, n_act, bytes_act = None, 0, 0
+    for key in entradas:
+        local = nube.bajar(key, dir_tarea / "in" / Path(key).name)
+        with local.open("rb") as f:
+            for linea in f:
+                if actual is None or n_act >= nube.cfg.bedrock_max or bytes_act + len(linea) > 900 * 2**20:
+                    if actual:
+                        actual.close()
+                    trozos.append(dir_tarea / f"trozo_{len(trozos):03d}.jsonl")
+                    actual, n_act, bytes_act = trozos[-1].open("wb"), 0, 0
+                actual.write(linea if linea.endswith(b"\n") else linea + b"\n")
+                n_act += 1
+                bytes_act += len(linea)
+        local.unlink()
+    if actual:
+        actual.close()
+
+    nombres = []
+    tarea_consolidar = _tarea_consolidar(m, tarea)
+    nube.etapa_definir(m["lote"], m["version"], "capa2_recoger", len(trozos), tarea_consolidar)
+    for i, trozo in enumerate(trozos):
+        nombre = _nombre_job(nube.cfg.cliente, m["lote"], m["version"], i)
+        key_in = f"{_pref_bedrock(m, 'jobs')}/{nombre}/entrada.jsonl"
+        nube.subir(trozo, key_in, "application/x-ndjson")
+        salida = f"{_pref_bedrock(m, 'salida')}/{nombre}/"
+        n_reg = sum(1 for _ in trozo.open("rb"))
+        r = nube.bedrock.create_model_invocation_job(
+            jobName=nombre, roleArn=nube.cfg.bedrock_rol_arn, modelId=nube.cfg.modelo_id,
+            inputDataConfig={"s3InputDataConfig": {"s3Uri": f"s3://{nube.cfg.bucket}/{key_in}",
+                                                   "s3InputFormat": "JSONL"}},
+            outputDataConfig={"s3OutputDataConfig": {"s3Uri": f"s3://{nube.cfg.bucket}/{salida}"}},
+            timeoutDurationInHours=72,
+            tags=[{"key": "Cliente", "value": nube.cfg.cliente}, {"key": "Lote", "value": m["lote"][:200]}],
+        )
+        recoger = {"tipo": "capa2_recoger", "task_id": f"recoger-{nombre}", "cliente": nube.cfg.cliente,
+                   "lote": m["lote"], "version": m["version"], "manifiesto": tarea["manifiesto"],
+                   "job": nombre, "salida": salida, "lotes": True, "perfil": tarea.get("perfil")}
+        nube.job_registrar(nombre, r["jobArn"], recoger, n_reg,
+                           est * n_reg / max(1, total))
+        nombres.append(nombre)
+        trozo.unlink()
+    nube.metricas({"RegistrosEnviadosLotes": total})
+    return {"salidas": nombres, "metricas": {"registros": total, "trabajos_bedrock": len(nombres),
+                                             "costo_estimado_usd": round(est, 2), "modo": "lotes"}}
+
+
+def _tarea_consolidar(m: Dict[str, Any], tarea: Dict[str, Any]) -> Dict[str, Any]:
+    return {"tipo": "consolidar", "task_id": f"consolidar-{m['lote']}-{m['version']}",
+            "cliente": m["cliente"], "lote": m["lote"], "version": m["version"],
+            "manifiesto": tarea["manifiesto"], "opciones": tarea.get("opciones", {}),
+            "perfil": tarea.get("perfil")}
+
+
+def _encolar_consolidar(nube: Nube, m: Dict[str, Any], tarea: Dict[str, Any]) -> Dict[str, Any]:
+    t = _tarea_consolidar(m, tarea)
+    nube.encolar(t)
+    return t
+
+
+def _bajo_demanda(nube: Nube, m: Dict[str, Any], tarea: Dict[str, Any], entradas: List[str],
+                  dir_tarea: Path, total: int) -> Dict[str, Any]:
+    """Menos registros que el mínimo de lotes: se llama al modelo directamente."""
+    nombre = _nombre_job(nube.cfg.cliente, m["lote"], m["version"], 999)
+    salida = f"{_pref_bedrock(m, 'salida')}/{nombre}/"
+    lineas: List[str] = []
+    for key in entradas:
+        lineas += [x for x in nube.s3.get_object(Bucket=nube.cfg.bucket, Key=key)["Body"].read()
+                   .decode("utf-8").splitlines() if x.strip()]
+
+    def _uno(linea: str) -> str:
+        reg = json.loads(linea)
+        try:
+            r = nube.bedrock_rt.invoke_model(modelId=nube.cfg.modelo_id, body=json.dumps(reg["modelInput"]),
+                                             contentType="application/json", accept="application/json")
+            return json.dumps({"recordId": reg["recordId"], "modelOutput": json.loads(r["body"].read())},
+                              ensure_ascii=False)
+        except Exception as e:  # noqa: BLE001
+            return json.dumps({"recordId": reg["recordId"], "error": {"errorMessage": str(e)}}, ensure_ascii=False)
+
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        resultados = list(ex.map(_uno, lineas))
+    nube.escribir_bytes(f"{salida}bajo_demanda.jsonl.out", ("\n".join(resultados) + "\n").encode("utf-8"),
+                        "application/x-ndjson")
+    nube.etapa_definir(m["lote"], m["version"], "capa2_recoger", 1, _tarea_consolidar(m, tarea))
+    rec = recoger(nube, {"tipo": "capa2_recoger", "task_id": f"recoger-{nombre}", "lote": m["lote"],
+                         "version": m["version"], "manifiesto": tarea["manifiesto"], "job": nombre,
+                         "salida": salida, "lotes": False, "registrado": False}, dir_tarea)
+    rec["metricas"].update({"registros": total, "modo": "bajo_demanda"})
+    return rec
+
+
+# ------------------------------------------------------------------ recoger
+def _cargar_texto(nube: Nube, m: Dict[str, Any], sha: str, cache: Dict[str, Any]) -> Optional[EX.Documento]:
+    if sha in cache:
+        return cache[sha]
+    try:
+        raw = nube.s3.get_object(Bucket=nube.cfg.bucket, Key=f"{_pref_bedrock(m, 'textos')}/{sha}.json.gz")["Body"].read()
+        cache[sha] = EX.Documento.desde_dict(json.loads(gzip.decompress(raw)))
+    except Exception:  # noqa: BLE001
+        cache[sha] = None
+    return cache[sha]
+
+
+def validar(h: Dict[str, Any], doc: Optional[EX.Documento], paginas_imagen: List[int],
+            con_fuentes: Optional[List[str]] = None) -> Tuple[bool, str]:
+    """Las cinco preguntas + cita literal verificable."""
+    perfil = P()
+    try:
+        punto = int(h.get("punto"))
+    except (TypeError, ValueError):
+        return False, "sin punto del catálogo"
+    if punto not in perfil.puntos_modelo:
+        return False, f"el punto {punto} no corresponde a la lectura con modelo en {perfil.ref}"
+    req = perfil.puntos[punto].get("requiere_fuente")
+    if req and req not in (con_fuentes or []):
+        return False, f"el punto {punto} requiere {req} y este folio no la tiene"
+    for campo, motivo in (("detectado", "qué se detectó"), ("contraste", "contra qué dato"),
+                          ("porque", "por qué incumple")):
+        if not str(h.get(campo) or "").strip():
+            return False, f"sin «{motivo}» (control de falsos positivos)"
+    pagina = h.get("pagina")
+    if isinstance(pagina, str) and pagina.isdigit():
+        pagina = int(pagina)
+    if pagina in (None, ""):
+        return False, "sin página"
+    if punto in perfil.puntos_visuales and punto not in (30, 41):
+        if not paginas_imagen:
+            return False, "punto visual sin página renderizada"
+        if isinstance(pagina, int) and pagina not in paginas_imagen:
+            return False, f"punto visual en pág. {pagina}, que no se revisó como imagen"
+        h["pagina"] = pagina
+        return True, ""
+    cita = str(h.get("cita") or "").strip()
+    if not cita:
+        if pagina == "documento":
+            h["pagina"] = "documento"
+            return True, ""
+        return False, "sin cita textual"
+    if doc is None:
+        return False, "no hay texto extraído para verificar la cita"
+    real = EX.verificar_cita(cita, pagina, doc.paginas_por_clave())
+    if real is None and isinstance(pagina, int) and pagina in paginas_imagen:
+        real = pagina  # la cita está dentro de una imagen o diagrama (p. ej. pto 30-b)
+    if real is None:
+        return False, "la cita no aparece en el documento"
+    h["pagina"] = real if pagina != "documento" else "documento"
+    return True, ""
+
+
+def recoger(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, Any]:
+    from .paquete import leer_manifiesto
+    m = leer_manifiesto(nube, tarea["manifiesto"])
+    pref_r = prefijo_resultados(m)
+    mapa = _mapas(nube, m)
+    lotes = bool(tarea.get("lotes", True))
+    salidas = [o["Key"] for o in nube.listar(tarea["salida"]) if o["Key"].endswith(".jsonl.out")]
+    if not salidas:
+        estado = tarea.get("estado_bedrock", "")
+        raise PaqueteRechazado(f"el trabajo {tarea['job']} terminó en «{estado}» sin archivos de salida")
+
+    hallazgos, descartados, errores = [], [], []
+    criterios: Dict[str, str] = {}
+    tok_in = tok_out = tok_cache = 0
+    textos: Dict[str, Any] = {}
+    for key in salidas:
+        cuerpo = nube.s3.get_object(Bucket=nube.cfg.bucket, Key=key)["Body"].read().decode("utf-8")
+        for linea in cuerpo.splitlines():
+            if not linea.strip():
+                continue
+            r = json.loads(linea)
+            info = mapa.get(r.get("recordId"), {})
+            archivo = info.get("archivo", r.get("recordId"))
+            if r.get("error") or "modelOutput" not in r:
+                errores.append({"archivo": archivo, "error": r.get("error")})
+                continue
+            out = r["modelOutput"]
+            u = out.get("usage", {})
+            tok_in += int(u.get("input_tokens", 0))
+            tok_out += int(u.get("output_tokens", 0))
+            tok_cache += int(u.get("cache_read_input_tokens", 0) or 0)
+            try:
+                datos = _json_de(_texto_respuesta(out))
+            except Exception as e:  # noqa: BLE001
+                errores.append({"archivo": archivo, "error": f"respuesta no es JSON: {e}"})
+                continue
+            if datos.get("criterio_materialidad"):
+                criterios[archivo] = str(datos["criterio_materialidad"]).upper()
+            doc = _cargar_texto(nube, m, info.get("sha256", ""), textos)
+            for h in datos.get("hallazgos", []) or []:
+                ok, motivo = validar(h, doc, info.get("paginas_imagen", []), info.get("con_fuentes", []))
+                base = {"origen": "capa2", "archivo": archivo, "proveedor": info.get("proveedor", ""),
+                        "folio": info.get("folio", "")}
+                if ok:
+                    hallazgos.append({**base, **{k: h.get(k) for k in
+                                      ("punto", "pagina", "defecto", "cita", "detectado", "contraste",
+                                       "porque", "accion")}})
+                else:
+                    descartados.append({**base, "punto": h.get("punto"), "candidato": h.get("detectado", ""),
+                                        "motivo": f"validación automática: {motivo}"})
+            for d in datos.get("descartados", []) or []:
+                descartados.append({"origen": "capa2", "archivo": archivo, "punto": d.get("punto"),
+                                    "candidato": d.get("candidato", ""), "motivo": d.get("motivo", "")})
+
+    job = tarea["job"]
+    nube.escribir_bytes(f"{pref_r}/capa2/hallazgos/{job}.jsonl",
+                        "".join(json.dumps(h, ensure_ascii=False) + "\n" for h in hallazgos).encode("utf-8"))
+    nube.escribir_bytes(f"{pref_r}/capa2/descartados/{job}.jsonl",
+                        "".join(json.dumps(h, ensure_ascii=False) + "\n" for h in descartados).encode("utf-8"))
+    nube.escribir_json(f"{pref_r}/capa2/criterios/{job}.json", criterios)
+    if errores:
+        nube.escribir_json(f"{pref_r}/capa2/errores/{job}.json", errores)
+
+    usd = costo_usd(nube.cfg.precios, tok_in, tok_out, tok_cache, lotes)
+    nube.gasto_sumar(usd, tok_in, tok_out, tok_cache, len(criterios) + len(errores))
+    nube.metricas({"CostoModeloUSD": usd, "TokensEntrada": tok_in, "TokensSalida": tok_out,
+                   "PDFsCapa2": len(criterios) + len(errores), "HallazgosCapa2": len(hallazgos),
+                   "ErroresModelo": len(errores)})
+    if tarea.get("registrado", True):
+        nube.job_marcar(job, "recogido")
+    siguiente = _avanzar_etapa(nube, m, "capa2_recoger")
+    return {"salidas": [f"{pref_r}/capa2/hallazgos/{job}.jsonl"],
+            "metricas": {"hallazgos": len(hallazgos), "descartados": len(descartados), "errores": len(errores),
+                         "tokens_entrada": tok_in, "tokens_salida": tok_out, "costo_usd": round(usd, 4)},
+            "siguiente": siguiente}

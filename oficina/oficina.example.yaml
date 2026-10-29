@@ -1,0 +1,45 @@
+# Copiar a oficina.yaml y ajustar las rutas de esta PC.
+
+# Perfil de AWS configurado con:  aws configure --profile auditoria
+perfil_aws: auditoria
+
+# Motor v3 local y su estado ($FABRICA_DATA). La huella del Motor local debe
+# coincidir con la de la imagen de los trabajadores.
+motor_dir: "D:/fabrica/motor"
+fabrica_data: "D:/fabrica/datos"
+
+# Dónde se bajan los resultados (puede ser la NAS UGREEN montada).
+carpeta_resultados: "//NAS-UGREEN/auditoria/resultados"
+bitacora_resultados: "./bitacora_resultados.jsonl"
+
+# Perfil de auditoría (catálogo) por omisión al encolar. Sin «@versión» usa la vigente.
+perfil_por_omision: general
+
+# PDF por tarea. Capa 1: más grande = menos arranques; capa 2: igual.
+tam_grupo_capa1: 40
+tam_grupo_capa2: 60
+hilos_subida: 8
+
+# Plan B (ciclo.py): comando de reparación local. Variables: {motor} {hallazgos} {lote} {version}
+comando_reparar: 'python "{motor}/cli.py" reparar --hallazgos "{hallazgos}" --lote {lote}'
+
+# USD por hora bajo demanda, para el costo estimado de cada máquina en el monitor.
+# (Los precios Spot se consultan en vivo.) Verificar en la página de precios de EC2.
+precios_instancia:
+  c6i.xlarge: 0.170
+  c6a.xlarge: 0.153
+  c5.xlarge: 0.170
+  m6i.xlarge: 0.192
+  m6a.xlarge: 0.173
+
+# Carpeta de datos del panel web (base SQLite e historial).
+carpeta_panel: "D:/fabrica/panel"
+
+# Respaldo diario (respaldo.py). Ver RESPALDO.md para programarlo a las 21:30.
+respaldo:
+  destino: "//NAS-UGREEN/auditoria/respaldos"
+  conservar: {diarios: 7, semanales: 4, mensuales: 12}
+  espacio_minimo_gb: 2
+  # Aviso si el respaldo falla (urgencia alta). P. ej. el webhook de n8n que manda el WhatsApp.
+  aviso_webhook: ""
+  # Para cambiar qué se respalda, copiar aquí la lista «fuentes» de respaldo.py y ajustarla.

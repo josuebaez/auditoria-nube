@@ -1,0 +1,135 @@
+# Perfiles de auditoría: cómo se actualiza el catálogo
+
+La auditoría tiene dos partes que se complementan:
+
+| Parte | Qué es | Cómo se actualiza |
+|---|---|---|
+| **Capa 1 · Motor** | Los gates del Motor v3 (320 reglas). No se toca desde aquí. | Se actualiza el Motor en la oficina y se reconstruye la imagen (`worker/build_push.sh`). |
+| **Perfil** | Lo que viene de los catálogos y skills de auditoría: puntos, reglas, exclusiones, instrucciones para Claude, fuentes extra y formato del Excel. | Se edita un `.yaml`, se valida y se publica. **No hace falta reconstruir la imagen.** |
+
+Cada perfil tiene `id` y `version` (p. ej. `general@2026-10-15`). Al encolar un
+lote se fija la versión: un lote nunca cambia de catálogo a media corrida, y
+el Excel dice en la hoja INFO con qué perfil se auditó.
+
+## Cuando llega un catálogo o skill nuevo
+
+1. **Copiar el perfil vigente** con una versión nueva:
+   `general-2026-10-15.yaml` → `general-2026-11-03.yaml` y cambiar `version`.
+2. **Pasar cada cambio del catálogo al lugar que le corresponde:**
+
+   | El cambio es… | Va en | Costo por PDF |
+   |---|---|---|
+   | Un patrón de texto fijo (palabra, frase, placeholder, formato) | `reglas:` (regex) | Cero |
+   | Un criterio que requiere leer y juzgar | `puntos:` con `modelo: true` y una `desc` clara | Unos tokens más |
+   | Algo que se ve en la página (imagen, diagrama, desborde) | `puntos:` con `modelo: true, visual: true` | Imagen solo en páginas con figuras |
+   | Algo que ya NO se marca | `exclusiones:` | Cero |
+   | Un punto que se retira | `puntos: {N: {retirado: true}}` | — |
+   | Un dato de contraste nuevo por folio (otra gobernanza, una lista) | `fuentes:` + `requiere_fuente:` en los puntos | Lo que mida el texto agregado |
+   | Cambio del formato del Excel | `formato:` / `grupos:` | — |
+   | Una regla que el Motor ya hace bien | nada: la capa 1 ya la cubre | — |
+
+   Regla del catálogo: **lo determinista lo hace código**. Si un error se puede
+   detectar con un patrón, va a `reglas:` aunque también se le pueda pedir al modelo.
+
+3. **Validar** (consistencia + costo de las instrucciones):
+
+   ```bash
+   python oficina/oficina.py perfil validar --archivo worker/auditor/perfiles/general-2026-11-03.yaml
+   ```
+
+   Devuelve los problemas (columnas inexistentes, regex inválidos, puntos que
+   piden una fuente no declarada) y `usd_instrucciones_por_1000_pdf_lotes`:
+   cuánto cuestan las instrucciones por cada 1,000 PDF.
+
+4. **Probar contra un lote ya auditado** (banco de pruebas): auditar con el
+   perfil nuevo una versión ya revisada por la revisora y comparar.
+
+   ```bash
+   python oficina/oficina.py encolar --cliente C --lote L --version vNN --capa 2 --archivos todos \
+          --perfil general@2026-11-03
+   ```
+
+   En el Excel, la hoja COMPARATIVO marca **NUEVO (catálogo)** lo que aparece
+   porque el catálogo creció (no porque el documento cambió).
+
+5. **Publicar** y marcar como vigente:
+
+   ```bash
+   python oficina/oficina.py perfil publicar --archivo worker/auditor/perfiles/general-2026-11-03.yaml --vigente
+   ```
+
+   Las versiones publicadas no se sobrescriben (`--forzar` solo si aún no se
+   usó en ningún lote). Desde ese momento, `encolar --perfil general` usa la
+   versión nueva; los lotes ya encolados siguen con la suya.
+
+## Perfiles por cliente
+
+Cada cliente usa el perfil `general` salvo que tenga uno propio. Un perfil de
+cliente **hereda todo del general y solo declara lo suyo**. Plantilla:
+`perfiles/clientes/cliente-ejemplo-1.yaml`.
+
+1. Copiarla como `perfiles/clientes/cliente-<clave>-1.yaml` y ajustar `id`
+   (`cliente-<clave>`), `version` y `solo_clientes: [<clave>]`.
+2. Dejar solo lo distinto:
+   - `puntos:` para afinar la descripción de un punto o retirarlo (`{retirado: true}`);
+   - `agregar:` para **sumar** exclusiones, reglas o instrucciones a las del general
+     (si se escriben `exclusiones:` o `reglas:` fuera de `agregar:`, **reemplazan** las del general);
+   - `formato:` si ese cliente pide otro Excel.
+3. Validar y publicar (solo se publica en el bucket de ese cliente):
+
+   ```bash
+   python oficina/oficina.py perfil validar  --archivo worker/auditor/perfiles/clientes/cliente-ases-1.yaml
+   python oficina/oficina.py perfil publicar --archivo worker/auditor/perfiles/clientes/cliente-ases-1.yaml --vigente
+   ```
+
+4. En `infra/terraform.tfvars`, en el bloque del cliente: `perfil = "cliente-ases"`,
+   y `terraform apply` + regenerar `oficina/infra.json`.
+
+Al encolar sin `--perfil`, se usa el del cliente. Orden de prioridad:
+`--perfil` > `perfil` del cliente en `terraform.tfvars` > `perfil_por_omision` de
+`oficina.yaml` > `general`.
+
+**Herencia fija.** `extiende: general` (sin versión) se fija a la versión vigente
+del general **al publicar**. Cuando salga un general nuevo, los perfiles de cliente
+siguen con el anterior hasta que se publique una versión nueva de cada uno; así
+un cambio general nunca altera a un cliente sin revisarlo. `perfil listar` muestra
+qué versión usará cada cliente.
+
+`general-con-capturas` es el mismo mecanismo aplicado a un auditor: hereda todo y
+solo cambia el formato a capturas insertadas.
+
+## Clientes nuevos
+
+Después de agregar un cliente en `terraform.tfvars` y correr `terraform apply`:
+
+```bash
+python oficina/oficina.py perfil sincronizar
+```
+
+Copia a los buckets que no las tengan las versiones publicadas y el puntero de
+vigente. Nunca sobrescribe una versión y no copia perfiles de otros clientes
+(respeta `solo_clientes`). Se puede correr las veces que sea: si todo está al
+día, no hace nada. Volver a publicar un perfil idéntico tampoco reescribe nada.
+
+## Fuentes extra (gobernanza espejo)
+
+El perfil `general` declara la fuente `espejo_conceptos`. Se sube con el paquete:
+
+```bash
+python oficina/oficina.py subir ... --fuente espejo_conceptos="D:/gob/CONCEPTOS_ESPEJO_*.xlsx"
+```
+
+Los alias de columnas están en `fuentes.espejo_conceptos.columnas`. Si el
+archivo trae otros encabezados, se agregan ahí (no hace falta tocar código).
+Sin la fuente, los puntos 42 a 45 no se evalúan y se anota en CONTROL DE
+FALSOS POSITIVOS.
+
+## Pendientes del catálogo del 15-oct-2026
+
+- El catálogo y la skill no coinciden en dos cosas (resuelto según la skill, que
+  dice prevalecer; confirmar): columnas H e I, y masivos dentro de la fila.
+- Tipo documental «D» del espejo: ¿no se espera entregable? (afecta pto 14).
+- «Sin fotografías» del espejo vs. pto 20.
+- Leyenda «imagen generada por modelo»: la regla está desactivada hasta saber si es
+  hallazgo su presencia o su ausencia.
+- Equivalencias de los puntos 36 a 42 del Motor (`equivalencias_motor`).

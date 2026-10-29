@@ -1,0 +1,15 @@
+infra/.terraform/
+infra/.terraform.lock.hcl
+infra/.build/
+infra/terraform.tfvars
+infra/*.tfstate*
+oficina/infra.json
+oficina/oficina.yaml
+oficina/.cache_monitor.json
+oficina/bitacora_resultados.jsonl
+worker/motor/
+pruebas/salida/
+__pycache__/
+worker/_tmp_motor/
+.venv/
+*.zip

@@ -1,0 +1,235 @@
+# Perfil de auditoría «general»
+#
+# Fuentes: CATALOGO_AUDITORIA_GENERAL.pdf (actualizado 15-oct-2026) y skill
+# «auditorias-general» (sección LEE PRIMERO, ajustes vigentes al 9-oct-2026,
+# que prevalece cuando hay diferencia).
+#
+# Diferencias entre ambas fuentes y cómo se resolvieron aquí (CONFIRMAR):
+#   · Columnas H (ortografía) e I (gramática): el catálogo las trae; la skill
+#     dice que el Excel ya no las lleva (ajuste 3-oct) → se omiten.
+#   · Masivos: el catálogo los retira de HALLAZGOS; la skill (9-oct) los deja
+#     también en la fila del archivo, en rojo y con fila azul → en la fila.
+#   · Capturas: versión general → celdas IMAGEN vacías con la referencia de
+#     página para que el auditor pegue el recorte.
+
+id: general
+version: "2026-10-15"
+descripcion: "Catálogo de Auditoría General (bloques 1 a 5) · Excel sin capturas"
+
+formato:
+  imagenes: referencia          # insertar | referencia
+  masivos_en_fila: true         # true: también en la fila del archivo (rojo, fila azul)
+  texto_referencia: "pegar captura · {pagina}"
+
+grupos:                         # columnas de HALLAZGOS, en este orden
+  E: VISUALES
+  F: CRUCE DE INFORMACIÓN
+  G: ARITMÉTICA
+  J: REDACCIÓN
+  K: OTROS
+
+puntos:
+  # ---------------------------------------------- Bloque 1 · Forma (código)
+  1:  {nombre: "Hoja en blanco", col: E, bloque: 1}
+  2:  {nombre: "Tabla financiera anunciada y no presente", col: E, bloque: 1}
+  3:  {nombre: "Desglose anunciado y no presente", col: E, bloque: 1}
+  4:  {nombre: "Texto cortado", col: E, bloque: 1}
+  5:  {nombre: "Numeración de páginas", col: E, bloque: 1}
+  6:  {nombre: "Doble área de firmas", col: E, bloque: 1}
+  7:  {nombre: "Anuncia firma sin cuadro de firmas", col: E, bloque: 1}
+  8:  {nombre: "Documento anómalo (imagen)", col: E, bloque: 1}
+  9:  {nombre: "Datos cruzados portada vs carpeta", col: F, bloque: 1}
+  10: {nombre: "Texto en otro idioma", col: K, bloque: 1}
+  11: {nombre: "Desborde de texto", col: E, bloque: 1, modelo: true, visual: true,
+       desc: "Palabras fuera de los márgenes o de los cuadros de la página."}
+  12: {nombre: "Desborde de tabla o imagen", col: E, bloque: 1, modelo: true, visual: true,
+       desc: "Tablas o imágenes que se salen de la hoja."}
+  13: {nombre: "Formato no justificado", col: E, bloque: 1}
+  14: {nombre: "Folio sin ENTREGABLE", col: F, bloque: 1}
+  15: {nombre: "UUID incompleto", col: F, bloque: 1}
+  16: {nombre: "PDF ilegible", col: E, bloque: 1}
+  17: {nombre: "Portada legible", col: E, bloque: 1, modelo: true, visual: true,
+       desc: "Datos generales claros, sin información cortada, oculta, encimada o difícil de identificar."}
+  18: {nombre: "Logo visible y correcto", col: E, bloque: 1, modelo: true, visual: true,
+       desc: "Visible, completo y de la empresa que emite el documento."}
+  19: {nombre: "Encabezado y pie de página", col: E, bloque: 1, modelo: true, visual: true,
+       desc: "Presentes cuando correspondan, legibles y sin interferir con el contenido."}
+  20: {nombre: "Imágenes concordantes y que representen el servicio", col: E, bloque: 1, modelo: true, visual: true,
+       desc: "(a) no repetidas indebidamente; (b) relacionadas con el concepto y el texto; (c) que muestren el
+              bien o servicio facturado y no otra actividad. Cuidado con imágenes generadas por IA genéricas."}
+  # ------------------------------------- Bloque 2 · Financiero (código)
+  21: {nombre: "Desglose financiero vs espejo", col: G, bloque: 2}
+  22: {nombre: "Cantidad y desglose presentes", col: G, bloque: 2}
+  23: {nombre: "Verificación aritmética", col: G, bloque: 2}
+  24: {nombre: "Tratamiento de IVA vs Gobernanza", col: G, bloque: 2}
+  # ------------------------------------ Bloque 3 · Contenido (modelo)
+  25: {nombre: "Redacción", col: J, bloque: 3, modelo: true,
+       desc: "Solo problemas de redacción o claridad que afecten la calidad. NO ortografía ni gramática."}
+  26: {nombre: "Congruencia con el concepto del CFDI", col: K, bloque: 3, modelo: true,
+       desc: "La narrativa corresponde al servicio facturado; si la factura ampara varios conceptos, el
+              documento los contempla TODOS."}
+  27: {nombre: "Diseño", col: E, bloque: 3, modelo: true, visual: true,
+       desc: "Cajas o etiquetas cortadas, elementos encimados, títulos inconsistentes, nodos ilegibles."}
+  28: {nombre: "Fechas y temporalidad", col: K, bloque: 3, modelo: true,
+       desc: "(a) fechas de realización y entrega coherentes con el CFDI; (b) sin expresiones relativas o
+              ambiguas ni periodos forzados que contradigan el CFDI."}
+  29: {nombre: "Régimen fiscal", col: F, bloque: 3, modelo: true,
+       desc: "El régimen societario mencionado coincide con el del CFDI/espejo."}
+  30: {nombre: "Autonombre entregable/complemento", col: K, bloque: 3, modelo: true,
+       desc: "No autonombrarse «entregable/complemento» ni citar anexos inexistentes. En texto, dentro de
+              imágenes o diagramas (páginas como imagen) y en encabezados, pies o marcas de agua."}
+  31: {nombre: "Continuidad entre páginas y documentos", col: F, bloque: 3, modelo: true,
+       desc: "Coherencia de operaciones y datos entre páginas y documentos del expediente."}
+  # ------------------------------ Bloque 4 · Personalización (modelo)
+  32: {nombre: "Título genérico o formato heredado del CFDI", col: K, bloque: 4, modelo: true,
+       desc: "Títulos que describen el servicio real; el concepto no arrastra claves, mayúsculas sostenidas,
+              truncados o códigos copiados del CFDI."}
+  33: {nombre: "Informe repetido entre folios", col: K, bloque: 4}
+  34: {nombre: "Datos cruzados (contenido)", col: F, bloque: 4, modelo: true,
+       desc: "No nombra a un cliente o dato que pertenece a otro folio."}
+  35: {nombre: "Fechas y datos coherentes", col: F, bloque: 4, modelo: true,
+       desc: "Consistencia interna del documento y contra el CFDI."}
+  36: {nombre: "Información completa", col: K, bloque: 4, modelo: true,
+       desc: "Sin secciones vacías, apartados anunciados y no desarrollados ni datos indispensables ausentes."}
+  37: {nombre: "Personalización", col: K, bloque: 4, modelo: true,
+       desc: "Refleja diferencias reales de la operación (sucursales, puestos, alcances, volúmenes)."}
+  38: {nombre: "Evidencia específica", col: K, bloque: 4, modelo: true,
+       desc: "Datos concretos (y técnicos en servicios técnicos) que demuestran el trabajo."}
+  39: {nombre: "Resultados y recomendaciones coherentes", col: K, bloque: 4, modelo: true,
+       desc: "Sin resultados demasiado perfectos o genéricos cuando el servicio implica observaciones."}
+  40: {nombre: "Validación lógica", col: K, bloque: 4, modelo: true,
+       desc: "¿Fechas, cantidades y horas tienen sentido? ¿Es creíble? ¿Corresponde a este cliente?"}
+  # -------------------------------------- Afinaciones de detección
+  41: {nombre: "Relleno de plantilla", col: J, bloque: 3, modelo: true,
+       desc: "Placeholders o frases guía de plantilla sin reemplazar, incluidos los que viven en viñetas
+              o recuadros (revisar también en páginas como imagen)."}
+  # ------------------------------- Bloque 5 · Gobernanza espejo (modelo)
+  42: {nombre: "Concepto real en portada y tabla", col: F, bloque: 5, modelo: true,
+       requiere_fuente: espejo_conceptos,
+       desc: "Portada y tabla llevan el concepto LITERAL de la Gobernanza normal; es hallazgo si aparece el
+              concepto espejo o una paráfrasis. Cita: (Gobernanza: «…» / Documento: «…»)."}
+  43: {nombre: "Cuerpo congruente con el concepto espejo", col: K, bloque: 5, modelo: true,
+       requiere_fuente: espejo_conceptos,
+       desc: "Hallazgo SOLO si el cuerpo contradice el concepto espejo o el giro del cliente, o se queda
+              genérico cuando el espejo exige alcance concreto. Redacción distinta NO es error."}
+  44: {nombre: "Confidencialidad de terceros", col: K, bloque: 5, modelo: true,
+       requiere_fuente: espejo_conceptos,
+       desc: "Los nombres de «Tratamiento de marca/proyecto» no aparecen en la narrativa (solo en la cita
+              literal de la tabla)."}
+  45: {nombre: "Supuesto por validar afirmado como hecho", col: K, bloque: 5, modelo: true,
+       requiere_fuente: espejo_conceptos,
+       desc: "El documento presenta como hecho algo que el espejo marca como «Supuesto por validar»."}
+
+# Reglas deterministas (sin modelo). «Usar el regex como verdad».
+# Campos: punto, defecto, patron, accion ({cita} y {pagina} se sustituyen), activa.
+reglas:
+  - punto: 41
+    defecto: "placeholder de plantilla sin editar"
+    patron: '\[[A-ZÁÉÍÓÚÑ0-9 _/\-]{3,60}\]|\{\{?\s*[A-Za-z_][A-Za-z0-9_ ]{1,40}\s*\}?\}|<\s*[A-ZÁÉÍÓÚÑ ]{4,40}\s*>|\bX{4,}\b|\bdd/mm/(aaaa|yyyy)\b|\b(inserte|insertar aquí|describir aquí|describa aquí|completar aquí|lorem ipsum)\b'
+    ignorar_mayusculas: false
+    contraste: "Texto del propio documento contra el catálogo (pto 41)."
+    porque: "El molde de la plantilla quedó impreso: el documento no está personalizado."
+    accion: "Sustituir «{cita}» ({pagina}) por el dato real de la operación o quitarlo."
+  - punto: 28
+    defecto: "temporalidad retrospectiva"
+    patron: '\b(retrospectiv|retroactiv)\w*'
+    contraste: "Fecha del CFDI en la Gobernanza."
+    porque: "Presenta el servicio como retrospectivo o retroactivo: resta credibilidad a la operación."
+    accion: "Eliminar «{cita}» ({pagina}) y redactar en tiempo cierto con las fechas del CFDI."
+  - punto: 28
+    defecto: "expresión de tiempo relativa"
+    patron: '\b(la semana pasada|el mes pasado|recientemente|el mes en curso|en d[ií]as pasados|reci[eé]n (ingresad|iniciad|concluid)\w*)\b'
+    contraste: "Fechas del CFDI/espejo del folio."
+    porque: "Expresión de tiempo relativa o ambigua (pto 28 b)."
+    accion: "Sustituir «{cita}» ({pagina}) por la fecha cierta de la operación."
+  - punto: 30
+    defecto: "se autonombra entregable/complemento"
+    patron: '\b(el|este|presente|del|al|dicho)\s+(entregable|complemento)s?\b'
+    contraste: "Texto del documento contra el catálogo (pto 30-a)."
+    porque: "El documento no debe autonombrarse «entregable» o «complemento»."
+    accion: "Reemplazar «{cita}» ({pagina}) por «reporte», «relación» o «constancia» según corresponda."
+  - punto: 20
+    defecto: "leyenda de imagen generada por modelo"
+    patron: 'imagen (ilustrativa )?generada (por|con) (un )?(modelo|inteligencia artificial|IA)'
+    contraste: "Texto del documento."
+    porque: "PENDIENTE DE CONFIRMAR: ¿la leyenda es hallazgo o es lo requerido?"
+    accion: "Revisar con la revisora el criterio de la leyenda en ({pagina})."
+    activa: false
+
+# Lo que ya NO se marca (skill, sección 1). Se cuentan en CONTROL DE FALSOS POSITIVOS.
+exclusiones:
+  - "Ortografía y concordancia (género, singular/plural)."
+  - "Firmas sin nombre, cargo ni rúbrica, aunque diga «bajo protesta de decir verdad»; tampoco la página que solo trae el bloque de firmas."
+  - "Temporalidad (pto 28): si la fecha aparece en la portada es suficiente. Las expresiones relativas SÍ se marcan."
+  - "Prosa genérica sin responsables, transportista, placas, horas ni lugares (pto 38)."
+  - "Instrucciones internas impresas (pto 25)."
+  - "Servicios narrados como mercancía (ptos 26 y 40)."
+  - "Avería o ajuste reportado y luego resuelto (pto 31): son momentos distintos."
+  - "Imágenes (pto 20): solo la contradicción evidente con el concepto; ante concepto opaco o duda, no se marca."
+  - "Con espejo: cuerpo más amplio que el concepto real si es congruente con el espejo; redacción distinta al texto espejo; diferencias de cifras espejo vs normal (manda la normal); no mencionar los supuestos por validar."
+  - "Regla de oro: ante la duda, no hay hallazgo."
+
+instrucciones: |
+  Paso 0: clasifica la operación como BIENES, SERVICIOS o MIXTO y úsalo para juzgar
+  qué evidencia corresponde (pto 38).
+  Si el documento dice algo que solo se sostiene con el propio entregable (sin
+  documentos preexistentes del cliente o proveedor), no es hallazgo por sí mismo;
+  descríbelo en "descartados" con el motivo «depende solo del entregable».
+
+# Fuentes extra por folio. La oficina las sube con:
+#   oficina.py subir ... --fuente espejo_conceptos=RUTA/CONCEPTOS_ESPEJO_X.xlsx
+fuentes:
+  espejo_conceptos:
+    descripcion: "Gobernanza ESPEJO de conceptos (solo contexto; la NORMAL manda cifras y concepto literal)"
+    hojas: ["Conceptos Especiales", "CONCEPTOS ESPEJO", "*"]
+    llave: [folio, uuid]          # Folio + UUID; varias filas por folio se agrupan
+    columnas:                     # alias aceptados por campo (sin distinguir acentos ni mayúsculas)
+      folio: ["folio"]
+      uuid: ["uuid", "folio fiscal"]
+      proveedor: ["proveedor", "emisor", "proveedor (emisor)"]
+      concepto_real: ["concepto real", "concepto", "concepto gobernanza"]
+      concepto_espejo: ["concepto espejo", "concepto especial", "concepto ampliado"]
+      giro: ["giro", "giro del cliente"]
+      caratula: ["caratula del entregable", "carátula del entregable", "caratula esperada", "carátula"]
+      terminos_omitir: ["terminos a omitir", "términos a omitir", "palabras a omitir"]
+      tipo_documental: ["tipo documental", "tipo"]
+      estatus: ["estatus espejo", "estatus", "activacion", "activación"]
+      supuestos: ["supuestos por validar", "supuestos"]
+      tratamiento_marca: ["tratamiento de marca/proyecto", "tratamiento de marca", "marcas", "proyectos"]
+      alcance: ["alcance", "alcance del servicio"]
+    columnas_folios:              # columnas extra en la hoja FOLIOS (después de CONCEPTO FACTURADO)
+      CONCEPTO REAL (Gobernanza): concepto_real
+      CONCEPTO ESPEJO: concepto_espejo
+      CARÁTULA ESPERADA: caratula
+      TÉRMINOS A OMITIR: terminos_omitir
+      TIPO DOCUMENTAL: tipo_documental
+      ESTATUS ESPEJO: estatus
+      SUPUESTOS POR VALIDAR: supuestos
+    resaltar_estatus: ["validar antes de generar", "no activar sin validación", "no activar sin validacion"]
+    instrucciones: |
+      Cuando el mensaje traiga «GOBERNANZA ESPEJO DEL FOLIO», evalúa además los puntos
+      42 a 45 con esos datos: la NORMAL (datos del espejo de facturación) manda cifras y
+      concepto literal; el ESPEJO solo es contexto del cuerpo. El título debe
+      corresponder a la «carátula» del espejo (pto 32). Tipo documental A o monto alto:
+      exigencia alta en pto 38. Si el mensaje dice «SIN GOBERNANZA ESPEJO», NO evalúes
+      los puntos 42 a 45.
+
+equivalencias_motor:   # puntos 36-42 del Motor → catálogo (CONFIRMAR con la revisora)
+  36: 38
+  37: 41
+  38: 32
+  39: 38
+  40: 31
+  41: 26
+  42: 17
+
+omitir_capa1: [25]
+umbral_masivo: 4
+similitud_repetido: 0.90
+render:
+  max_paginas_por_pdf: 3
+  dpi: 80
+  calidad_jpeg: 55
+  min_dibujos_para_diagrama: 25
+max_caracteres_por_pdf: 26000
+max_tokens_salida: 2500

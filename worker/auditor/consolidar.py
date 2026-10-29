@@ -1,0 +1,620 @@
+"""Consolidación: capa 1 + capa 2 → Excel oficial de auditoría.
+
+Formato acordado (ajustes vigentes al 9-oct-2026):
+  HALLAZGOS   una fila por archivo con hallazgo. A–D fijas (CLIENTE INICIAL,
+              CLIENTE FINAL, FOLIO, NOMBRE DEL ARCHIVO) y, por grupo (VISUALES,
+              CRUCE DE INFORMACIÓN, ARITMÉTICA, REDACCIÓN, OTROS), tres columnas:
+              DETALLE | ACCIÓN CORRECTIVA | IMAGEN. Los masivos también van en
+              la fila de su archivo, en rojo con [MASIVO], y la fila en azul claro.
+  IMÁGENES    hallazgos del pto 20 (no aparecen en HALLAZGOS).
+  MASIVOS     un renglón por (proveedor + punto + defecto) en 4 o más archivos.
+  FOLIOS      todos los folios, criterio BIENES/SERVICIOS/MIXTO y conteo.
+  CONTROL DE FALSOS POSITIVOS   descartes con su motivo y puntos limpios.
+  COMPARATIVO desde la versión 2: CORREGIDO / PERSISTE / NUEVO / REUBICADO.
+
+El libro no lleva fórmulas y no debe pasar por LibreOffice (borra el rojo).
+"""
+from __future__ import annotations
+
+import collections
+import csv
+import gzip
+import io
+import json
+import re
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+try:
+    import pymupdf as fitz
+except ImportError:  # pragma: no cover
+    import fitz
+from openpyxl import Workbook
+from openpyxl.cell.rich_text import CellRichText, TextBlock
+from openpyxl.cell.text import InlineFont
+from openpyxl.drawing.image import Image as XLImage
+from openpyxl.drawing.spreadsheet_drawing import AnchorMarker, OneCellAnchor
+from openpyxl.drawing.xdr import XDRPositiveSize2D
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.utils import get_column_letter
+from openpyxl.utils.units import pixels_to_EMU
+
+from . import extraccion as EX
+from . import fuentes as FU
+from .perfil import P
+from .nube import Nube
+from .paquete import cargar_jsonl, leer_manifiesto, materializar, prefijo_resultados
+from .referencias import Referencias
+
+try:  # acciones y nombres del Motor para los hallazgos de la capa 1
+    from fabrica.qa.auditoria.base import ACCION as ACCION_MOTOR, PUNTO_NOMBRE as NOMBRE_MOTOR
+except Exception:  # noqa: BLE001
+    ACCION_MOTOR, NOMBRE_MOTOR = {}, {}
+
+MAX_IMAGENES = 600
+AZUL = PatternFill("solid", fgColor="DDEBF7")
+ENCABEZADO = PatternFill("solid", fgColor="1F3864")
+ROJO = InlineFont(color="FFC00000", b=True)
+NEGRO = InlineFont(color="FF000000")
+DELGADO = Side(style="thin", color="BFBFBF")
+BORDE = Border(left=DELGADO, right=DELGADO, top=DELGADO, bottom=DELGADO)
+ANCHO_IMG_PX = 230
+ALTO_MAX_FILA_PT = 409
+
+
+# --------------------------------------------------------------- utilidades
+def _clave_defecto(h: Dict[str, Any]) -> str:
+    base = h.get("defecto") or h.get("regla") or P().puntos.get(h["punto"], {}).get("nombre", "")
+    base = re.sub(r"[«»\"'“”]|\d+", " ", str(base).lower())
+    return " ".join(EX.clave_busqueda(base).split()[:8])
+
+
+def _pag(h: Dict[str, Any]) -> str:
+    p = h.get("pagina")
+    return "(documento)" if p in (None, "", "documento", "expediente") else f"(pág. {p})"
+
+
+def _texto_detalle(h: Dict[str, Any]) -> str:
+    nombre = P().puntos.get(h["punto"], {}).get("nombre", "")
+    cita = str(h.get("cita") or "").strip()
+    desc = str(h.get("detectado") or "").strip()
+    if cita and cita not in desc:
+        desc = f"{desc} «{cita[:200]}»"
+    return f"[Pto. {h['punto']} · {nombre}] {_pag(h)} {desc}".strip()
+
+
+def _normalizar_capa1(h: Dict[str, Any], nombres: Dict[str, str]) -> Optional[Dict[str, Any]]:
+    punto_motor = int(h.get("punto", 0))
+    if punto_motor in P().omitir_capa1:
+        return None
+    punto = P().equivalencias_motor.get(punto_motor, punto_motor)
+    archivo = nombres.get(Path(str(h.get("archivo", ""))).name, h.get("archivo", ""))
+    return {
+        "origen": "capa1", "punto": punto, "punto_motor": punto_motor, "archivo": archivo,
+        "pagina": h.get("pagina"), "defecto": h.get("regla") or NOMBRE_MOTOR.get(punto_motor, ""),
+        "cita": (h.get("extra") or {}).get("cita", ""), "detectado": h.get("detectado", ""),
+        "contraste": h.get("contraste", ""), "porque": h.get("porque", ""),
+        "accion": ACCION_MOTOR.get(punto_motor, ""), "folio": h.get("folio", ""),
+    }
+
+
+def _dedupe(hs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Un mismo defecto en la misma página cuenta una vez, aunque lo detecten la regla,
+    el Motor y el modelo con citas de distinto largo (una contiene a la otra)."""
+    vistos: Dict[Tuple, List[str]] = collections.defaultdict(list)
+    out = []
+    for h in hs:
+        k = (h["archivo"], h["punto"], str(h.get("pagina")))
+        c = EX.clave_busqueda(str(h.get("cita") or h.get("detectado") or ""))[:120]
+        if any(c == v or (c and v and (c in v or v in c)) for v in vistos[k]):
+            continue
+        vistos[k].append(c)
+        out.append(h)
+    return out
+
+
+def _leer_prefijo(nube: Nube, prefijo: str, sufijo: str = ".jsonl") -> List[Dict[str, Any]]:
+    out: List[Dict[str, Any]] = []
+    for o in nube.listar(prefijo):
+        if o["Key"].endswith(sufijo):
+            cuerpo = nube.s3.get_object(Bucket=nube.cfg.bucket, Key=o["Key"])["Body"].read().decode("utf-8")
+            out += [json.loads(x) for x in cuerpo.splitlines() if x.strip()]
+    return out
+
+
+# ------------------------------------------------------------------ punto 33
+def _repetidos(nube: Nube, m: Dict[str, Any], archivos: Dict[str, Dict[str, Any]],
+               folio_de: Dict[str, str]) -> List[Dict[str, Any]]:
+    umbral = float(P().get("similitud_repetido", 0.9))
+    textos: Dict[str, set] = {}
+    for nombre, info in archivos.items():
+        for version in filter(None, (m["version"], m.get("version_previa"))):
+            try:
+                raw = nube.s3.get_object(Bucket=nube.cfg.bucket,
+                                         Key=f"bedrock/textos/{m['lote']}/{version}/{info['sha256']}.json.gz")["Body"].read()
+                doc = EX.Documento.desde_dict(json.loads(gzip.decompress(raw)))
+                textos[nombre] = EX.shingles(" ".join(p.texto for p in doc.paginas))
+                break
+            except Exception:  # noqa: BLE001
+                continue
+    por_prov: Dict[str, List[str]] = collections.defaultdict(list)
+    for n in textos:
+        por_prov[archivos[n].get("proveedor", "")].append(n)
+    out = []
+    for prov, nombres in por_prov.items():
+        nombres.sort()
+        for i, a in enumerate(nombres):
+            for b in nombres[i + 1:]:
+                if folio_de.get(a) and folio_de.get(a) == folio_de.get(b):
+                    continue
+                sim = EX.jaccard(textos[a], textos[b])
+                if sim >= umbral:
+                    out.append({
+                        "origen": "regla", "punto": 33, "archivo": b, "pagina": "documento",
+                        "defecto": "informe repetido entre folios", "cita": "",
+                        "detectado": f"El contenido coincide en {sim:.0%} con «{a}» (folio {folio_de.get(a, '?')}).",
+                        "contraste": f"Texto completo de «{a}», del mismo proveedor.",
+                        "porque": "El mismo informe reutilizado en otro folio no sustenta la operación propia.",
+                        "accion": f"Reescribir el documento con los datos propios del folio {folio_de.get(b, '')}; "
+                                  f"no reutilizar el texto de «{a}».",
+                    })
+    return out
+
+
+# ------------------------------------------------------------------ imágenes
+class Capturas:
+    def __init__(self, nube: Nube, m: Dict[str, Any], dir_tmp: Path):
+        self.nube, self.m, self.dir = nube, m, dir_tmp / "pdf"
+        self.dir.mkdir(parents=True, exist_ok=True)
+        self.total = 0
+        self._docs: Dict[str, Any] = {}
+
+    def _doc(self, archivo: str):
+        if archivo in self._docs:
+            return self._docs[archivo]
+        info = self.m["archivos"].get(archivo)
+        doc = None
+        if info:
+            try:
+                p = self.nube.bajar(info["key"], self.dir / f"{info['sha256']}.pdf")
+                doc = fitz.open(str(p))
+            except Exception:  # noqa: BLE001
+                doc = None
+        self._docs[archivo] = doc
+        return doc
+
+    def de(self, h: Dict[str, Any]) -> Optional[bytes]:
+        if self.total >= MAX_IMAGENES or not isinstance(h.get("pagina"), int):
+            return None
+        doc = self._doc(h["archivo"])
+        if doc is None or not (1 <= h["pagina"] <= len(doc)):
+            return None
+        pg = doc[h["pagina"] - 1]
+        r = pg.rect
+        clip = r
+        cita = str(h.get("cita") or "").strip()
+        if cita:
+            hits = pg.search_for(cita[:60]) or pg.search_for(" ".join(cita.split()[:5]))
+            if hits:
+                y0 = max(r.y0, hits[0].y0 - 40)
+                y1 = min(r.y1, hits[-1].y1 + 40)
+                clip = fitz.Rect(r.x0, y0, r.x1, y1)
+        try:
+            pix = pg.get_pixmap(dpi=90 if clip != r else 50, clip=clip)
+            self.total += 1
+            return pix.tobytes("jpeg", jpg_quality=60)
+        except Exception:  # noqa: BLE001
+            return None
+
+    def cerrar(self) -> None:
+        for d in self._docs.values():
+            if d is not None:
+                d.close()
+
+
+def _anclar(ws, jpgs: List[bytes], fila: int, col: int) -> float:
+    """Apila las imágenes dentro de la celda; devuelve el alto usado (pt)."""
+    offset_px = 2
+    for jpg in jpgs:
+        img = XLImage(io.BytesIO(jpg))
+        escala = ANCHO_IMG_PX / max(1, img.width)
+        w, h = int(img.width * escala), int(img.height * escala)
+        if (offset_px + h) * 0.75 > ALTO_MAX_FILA_PT:
+            break
+        img.width, img.height = w, h
+        marca = AnchorMarker(col=col - 1, colOff=pixels_to_EMU(2), row=fila - 1, rowOff=pixels_to_EMU(offset_px))
+        img.anchor = OneCellAnchor(_from=marca, ext=XDRPositiveSize2D(pixels_to_EMU(w), pixels_to_EMU(h)))
+        ws.add_image(img)
+        offset_px += h + 4
+    return offset_px * 0.75
+
+
+def _imagen(ws, fila: int, col: int, hs: List[Dict[str, Any]], cap: "Capturas") -> float:
+    """Capturas ancladas (formato «insertar») o referencia para que el auditor pegue («referencia»)."""
+    if P().formato("imagenes", "referencia") == "insertar":
+        return _anclar(ws, [j for j in (cap.de(h) for h in hs) if j], fila, col)
+    plantilla = P().formato("texto_referencia", "pegar captura · {pagina}")
+    txt = "\n".join(f"{i}. " + plantilla.format(pagina=_pag(h).strip("()")) for i, h in enumerate(hs, 1))
+    c = ws.cell(row=fila, column=col, value=txt)
+    c.alignment = Alignment(wrap_text=True, vertical="top")
+    c.font = Font(italic=True, color="808080")
+    c.border = BORDE
+    return 110.0  # alto para que quepa la captura que se pegará
+
+
+# --------------------------------------------------------------- hojas Excel
+def _encabezados(ws, cols: List[str], anchos: List[int]) -> None:
+    ws.append(cols)
+    for i, w in enumerate(anchos, start=1):
+        c = ws.cell(row=1, column=i)
+        c.font = Font(bold=True, color="FFFFFF")
+        c.fill = ENCABEZADO
+        c.alignment = Alignment(wrap_text=True, vertical="center")
+        c.border = BORDE
+        ws.column_dimensions[get_column_letter(i)].width = w
+    ws.row_dimensions[1].height = 32
+
+
+def _celda(ws, fila: int, col: int, valor: Any) -> None:
+    c = ws.cell(row=fila, column=col, value=valor)
+    c.alignment = Alignment(wrap_text=True, vertical="top")
+    c.border = BORDE
+
+
+def _hoja_hallazgos(wb, filas: Dict[str, List[Dict[str, Any]]], fichas: Dict[str, Dict[str, str]],
+                    cap: Capturas) -> int:
+    ws = wb.active
+    ws.title = "HALLAZGOS"
+    cols = ["CLIENTE INICIAL", "CLIENTE FINAL", "FOLIO", "NOMBRE DEL ARCHIVO"]
+    anchos = [24, 24, 10, 42]
+    for letra, grupo in P().grupos.items():
+        cols += [f"DETALLE · {grupo}", f"ACCIÓN CORRECTIVA · {grupo}", f"IMAGEN · {grupo}"]
+        anchos += [55, 50, 34]
+    _encabezados(ws, cols, anchos)
+    fila = 1
+    for archivo in sorted(filas):
+        en_fila = P().formato("masivos_en_fila", True)
+        hs = [h for h in filas[archivo] if h["punto"] != 20 and (en_fila or not h.get("es_masivo"))]
+        if not hs:
+            continue
+        fila += 1
+        f = fichas.get(archivo, {})
+        for i, v in enumerate([f.get("proveedor", ""), f.get("cliente_final", ""), f.get("folio", ""), archivo], 1):
+            _celda(ws, fila, i, v)
+        alto = 30.0
+        hay_masivo = False
+        for gi, letra in enumerate(P().grupos):
+            del_grupo = [h for h in hs if P().columna(h["punto"]) == letra]
+            normales = [h for h in del_grupo if not h.get("es_masivo")]
+            masivos = [h for h in del_grupo if h.get("es_masivo")]
+            if not del_grupo:
+                continue
+            col = 5 + gi * 3
+            det, acc = CellRichText(), CellRichText()
+            for n, h in enumerate(normales + masivos, start=1):
+                sep = "\n" if n > 1 else ""
+                if h.get("es_masivo"):
+                    hay_masivo = True
+                    det.append(TextBlock(ROJO, f"{sep}{n}. [MASIVO] {_texto_detalle(h)}"))
+                    acc.append(TextBlock(ROJO, f"{sep}{n}. [MASIVO] {h.get('accion') or ''}"))
+                else:
+                    det.append(TextBlock(NEGRO, f"{sep}{n}. {_texto_detalle(h)}"))
+                    acc.append(TextBlock(NEGRO, f"{sep}{n}. {h.get('accion') or ''}"))
+            _celda(ws, fila, col, det)
+            _celda(ws, fila, col + 1, acc)
+            if P().formato("imagenes", "referencia") == "insertar":
+                _celda(ws, fila, col + 2, None)
+            alto = max(alto, _imagen(ws, fila, col + 2, normales + masivos, cap),
+                       min(ALTO_MAX_FILA_PT, 15 * sum(str(x).count("\n") + 2 for x in (det,))))
+        ws.row_dimensions[fila].height = min(ALTO_MAX_FILA_PT, alto)
+        if hay_masivo:
+            for c in range(1, len(cols) + 1):
+                ws.cell(row=fila, column=c).fill = AZUL
+    ws.freeze_panes = "E2"
+    ws.auto_filter.ref = f"A1:{get_column_letter(len(cols))}{max(1, fila)}"
+    return fila - 1
+
+
+def _hoja_imagenes(wb, hs: List[Dict[str, Any]], fichas, cap: Capturas) -> int:
+    ws = wb.create_sheet("IMÁGENES")
+    _encabezados(ws, ["FOLIO", "NOMBRE DEL ARCHIVO", "PÁGINA", "HALLAZGO", "ACCIÓN CORRECTIVA", "IMAGEN"],
+                 [10, 42, 8, 60, 55, 34])
+    fila = 1
+    for h in hs:
+        fila += 1
+        for i, v in enumerate([fichas.get(h["archivo"], {}).get("folio", ""), h["archivo"], h.get("pagina"),
+                               _texto_detalle(h), h.get("accion", ""), None], 1):
+            _celda(ws, fila, i, v)
+        ws.row_dimensions[fila].height = min(ALTO_MAX_FILA_PT, max(60, _imagen(ws, fila, 6, [h], cap)))
+    if fila == 1:
+        ws.append(["Sin hallazgos de imágenes (pto 20)."])
+    ws.freeze_panes = "A2"
+    return fila - 1
+
+
+def _hoja_masivos(wb, grupos: Dict[Tuple, List[Dict[str, Any]]], fichas, cap: Capturas) -> List[List[Any]]:
+    ws = wb.create_sheet("MASIVOS")
+    cols = ["PROVEEDOR", "PUNTO DEL CATÁLOGO", "HALLAZGO", "NÚMERO DE ARCHIVOS", "FOLIOS AFECTADOS",
+            "ARCHIVOS AFECTADOS (con página)", "EJEMPLO (archivo y página)", "ACCIÓN CORRECTIVA",
+            "IMAGEN (captura del ejemplo)"]
+    _encabezados(ws, cols, [26, 22, 60, 12, 26, 70, 40, 50, 34])
+    detalle: List[List[Any]] = []
+    fila = 1
+    for (prov, punto, _), hs in sorted(grupos.items(), key=lambda x: (x[0][0], x[0][1])):
+        fila += 1
+        ej = hs[0]
+        archivos = sorted({h["archivo"] for h in hs})
+        folios = sorted({fichas.get(a, {}).get("folio", "") for a in archivos} - {""})
+        nombre = P().puntos.get(punto, {}).get("nombre", "")
+        hallazgo = f"[Pto. {punto} · {nombre}] {ej.get('detectado', '')}" + (
+            f" Ejemplo: «{str(ej.get('cita'))[:150]}»" if ej.get("cita") else "")
+        afectados = "; ".join(f"{h['archivo']} {_pag(h)}" for h in hs)
+        valores = [prov, f"{punto} · {nombre}", hallazgo, len(archivos), ", ".join(folios), afectados,
+                   f"{ej['archivo']} {_pag(ej)}", ej.get("accion", ""), None]
+        for i, v in enumerate(valores, 1):
+            _celda(ws, fila, i, v)
+        ws.row_dimensions[fila].height = min(ALTO_MAX_FILA_PT, max(60, _imagen(ws, fila, 9, [ej], cap)))
+        detalle += [[prov, punto, nombre, h["archivo"], fichas.get(h["archivo"], {}).get("folio", ""),
+                     h.get("pagina"), h.get("detectado", "")] for h in hs]
+    if fila == 1:
+        ws.append(["Sin hallazgos masivos."])
+    ws.freeze_panes = "A2"
+    return detalle
+
+
+def _hoja_folios(wb, refs: Referencias, m: Dict[str, Any], conteo: Dict[str, int],
+                 criterios: Dict[str, str], paginas: Dict[str, int], fuentes: Dict[str, Any]) -> int:
+    ws = wb.create_sheet("FOLIOS")
+    extra: List[Tuple[str, str, Any]] = []        # (título, campo, fuente)
+    for f in fuentes.values():
+        if f.hay_datos:
+            extra += [(t, c, f) for t, c in (f.cfg.get("columnas_folios") or {}).items()]
+    cols = ["FOLIO", "UUID", "FECHA CFDI", "PROVEEDOR (EMISOR)", "RFC EMISOR", "CLIENTE FINAL", "RFC RECEPTOR",
+            "CONCEPTO FACTURADO"] + [t for t, _, _ in extra] + [
+            "SUBTOTAL", "IVA", "TOTAL", "MÉTODO DE PAGO", "CRITERIO DE MATERIALIDAD",
+            "ARCHIVO AUDITADO", "PÁGINAS", "HALLAZGOS"]
+    _encabezados(ws, cols, [10, 38, 12, 30, 15, 30, 15, 45] + [30] * len(extra)
+                 + [13, 12, 13, 12, 14, 60, 9, 11])
+    amarillo = PatternFill("solid", fgColor="FFF2CC")
+    por_folio: Dict[str, List[str]] = collections.defaultdict(list)
+    for nombre, info in m["archivos"].items():
+        f = refs.ficha(nombre, info.get("proveedor", ""))
+        por_folio[f.get("folio") or f"(sin folio) {Path(nombre).name}"].append(nombre)
+    fila = 1
+    for folio in sorted(por_folio):
+        archivos = sorted(por_folio[folio])
+        f = refs.ficha(archivos[0], m["archivos"][archivos[0]].get("proveedor", ""))
+        crit = collections.Counter(criterios[a] for a in archivos if a in criterios).most_common(1)
+        resaltar = False
+        valores_extra = []
+        for _, campo, fuente in extra:
+            ficha = fuente.ficha(f.get("folio", ""), f.get("uuid", "")) or {}
+            valores_extra.append(ficha.get(campo, ""))
+            est = str(ficha.get("estatus", "")).lower()
+            resaltar |= any(x in est for x in (fuente.cfg.get("resaltar_estatus") or []))
+        fila += 1
+        valores = [folio, f["uuid"], f["fecha"], f["proveedor"], f["rfc_emisor"], f["cliente_final"],
+                   f["rfc_receptor"], f["concepto"]] + valores_extra + [
+                   f["subtotal"], f["iva"], f["total"], f["metodo_pago"],
+                   crit[0][0] if crit else "", "\n".join(archivos),
+                   sum(paginas.get(a, 0) for a in archivos) or "", sum(conteo.get(a, 0) for a in archivos)]
+        for i, v in enumerate(valores, 1):
+            _celda(ws, fila, i, v)
+            if resaltar:
+                ws.cell(row=fila, column=i).fill = amarillo
+    ws.freeze_panes = "B2"
+    ws.auto_filter.ref = f"A1:{get_column_letter(len(cols))}{max(1, fila)}"
+    return fila - 1
+
+
+def _hoja_info(wb, m: Dict[str, Any], nube: Nube, fuentes: Dict[str, Any], resumen: Dict[str, Any]) -> None:
+    ws = wb.create_sheet("INFO")
+    filas = [
+        ("Catálogo (perfil)", P().ref), ("Descripción", P().get("descripcion", "")),
+        ("Cliente", nube.cfg.cliente_nombre), ("Lote / versión", f"{m['lote']} / {m['version']}"),
+        ("Versión previa", m.get("version_previa") or "—"), ("Motor (huella)", m.get("motor_huella", "")),
+        ("Modelo", nube.cfg.modelo_id), ("Generado (UTC)", __import__("datetime").datetime.utcnow().isoformat(timespec="minutes")),
+        ("Archivos / folios", f"{resumen['archivos']} / {resumen['folios']}"),
+        ("Hallazgos / masivos", f"{resumen['hallazgos']} / {resumen['masivos']}"),
+    ]
+    for n, f in fuentes.items():
+        filas.append((f"Fuente {n}", ", ".join(f.archivos) if f.hay_datos else "no se recibió (sus puntos no se evaluaron)"))
+    for fila in filas:
+        ws.append(list(fila))
+    ws.column_dimensions["A"].width = 24
+    ws.column_dimensions["B"].width = 90
+    for c in ws["A"]:
+        c.font = Font(bold=True)
+
+
+def _hoja_control(wb, descartados, omitidos_c1: collections.Counter, errores, todos) -> None:
+    ws = wb.create_sheet("CONTROL DE FALSOS POSITIVOS")
+    _encabezados(ws, ["PUNTO", "ARCHIVO", "CANDIDATO DESCARTADO", "POR QUÉ SE DESCARTA (evidencia)"],
+                 [10, 45, 70, 70])
+    for p, n in sorted(omitidos_c1.items()):
+        ws.append([p, "(todos)", f"{n} caso(s) del auditor del Motor",
+                   "Ajuste 3-oct-2026: ortografía y gramática no se reportan."])
+    for d in descartados:
+        ws.append([d.get("punto"), d.get("archivo", ""), d.get("candidato", ""), d.get("motivo", "")])
+    for e in errores:
+        ws.append(["—", e.get("archivo", ""), "Sin revisión semántica",
+                   f"Error del modelo; re-auditar este archivo: {str(e.get('error'))[:300]}"])
+    con_hallazgo = {h["punto"] for h in todos}
+    limpios = [str(p) for p in sorted(P().puntos) if p not in con_hallazgo]
+    ws.append(["Limpios", "(todos)", ", ".join(limpios), "Puntos revisados sin hallazgos en esta versión."])
+    for fila in ws.iter_rows(min_row=2):
+        for c in fila:
+            c.alignment = Alignment(wrap_text=True, vertical="top")
+    ws.freeze_panes = "A2"
+
+
+def _hoja_comparativo(wb, previos: List[Dict[str, Any]], actuales: List[Dict[str, Any]], fichas,
+                      puntos_previos: set = frozenset()) -> Dict[str, int]:
+    ws = wb.create_sheet("COMPARATIVO")
+    def k_norm(h): return (h["archivo"], h["punto"])
+    def k_mas(h): return (h.get("proveedor", ""), h["punto"], _clave_defecto(h))
+    prev_n = collections.Counter(k_norm(h) for h in previos if not h.get("es_masivo"))
+    act_n = collections.Counter(k_norm(h) for h in actuales if not h.get("es_masivo"))
+    prev_m = {k_mas(h) for h in previos if h.get("es_masivo")}
+    act_m = {k_mas(h) for h in actuales if h.get("es_masivo")}
+    filas = []
+    resumen = collections.Counter()
+    reubicados = (prev_m ^ act_m)
+    for k in sorted(set(prev_n) | set(act_n)):
+        a, b = prev_n.get(k, 0), act_n.get(k, 0)
+        archivo, punto = k
+        prov = next((h.get("proveedor", "") for h in actuales + previos if h["archivo"] == archivo), "")
+        reub = any(km[0] == prov and km[1] == punto for km in reubicados)
+        estatus = "REUBICADO" if reub and (a == 0 or b == 0) else \
+            ("PERSISTE" if a and b else ("CORREGIDO" if a else "NUEVO"))
+        if estatus == "NUEVO" and puntos_previos and punto not in puntos_previos:
+            estatus = "NUEVO (catálogo)"  # el punto no existía en el catálogo de la versión anterior
+        resumen[estatus] += 1
+        filas.append([fichas.get(archivo, {}).get("folio", ""), archivo,
+                      f"{punto} · {P().puntos.get(punto, {}).get('nombre', '')}",
+                      P().puntos.get(punto, {}).get("nombre", ""),
+                      f"HALLAZGOS ({a})" if a else "—", f"HALLAZGOS ({b})" if b else "—", estatus])
+    for km in sorted(prev_m | act_m):
+        estatus = "PERSISTE" if km in prev_m and km in act_m else ("REUBICADO" if km in reubicados else "NUEVO")
+        if km in prev_m and km not in act_m and not any(k[1] == km[1] for k in act_n):
+            estatus = "CORREGIDO"
+        resumen[estatus] += 1
+        filas.append(["", f"(masivo) {km[0]}", f"{km[1]} · {P().puntos.get(km[1], {}).get('nombre', '')}", km[2],
+                      "MASIVOS" if km in prev_m else "—", "MASIVOS" if km in act_m else "—", estatus])
+    ws.append(["RESUMEN"] + [f"{k}: {resumen.get(k, 0)}" for k in ("CORREGIDO", "PERSISTE", "NUEVO", "NUEVO (catálogo)", "REUBICADO")])
+    ws.append([])
+    _start = ws.max_row + 1
+    ws.append(["FOLIO", "ARCHIVO", "PUNTO DEL CATÁLOGO", "HALLAZGO", "VERSIÓN ANTERIOR", "VERSIÓN ACTUAL", "ESTATUS"])
+    for c in ws[_start]:
+        c.font = Font(bold=True, color="FFFFFF")
+        c.fill = ENCABEZADO
+    for f in filas:
+        ws.append(f)
+    for i, w in enumerate([10, 50, 30, 40, 18, 18, 12], 1):
+        ws.column_dimensions[get_column_letter(i)].width = w
+    ws.freeze_panes = ws.cell(row=_start + 1, column=1)
+    return dict(resumen)
+
+
+# ---------------------------------------------------------------- principal
+def ejecutar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, Any]:
+    paq = materializar(nube, tarea["manifiesto"], [], dir_tarea)
+    m = paq.manifiesto
+    refs = Referencias(paq.datos, paq.periodo)
+    fuentes = FU.cargar(P(), paq.datos)
+    pref = prefijo_resultados(m)
+    nombres = {Path(n).name: n for n in m["archivos"]}
+
+    # 1. Recolectar
+    crudos_c1 = [x for x in _leer_prefijo(nube, f"{pref}/capa1/") if "punto" in x]
+    omitidos = collections.Counter(int(h["punto"]) for h in crudos_c1 if int(h.get("punto", 0)) in P().omitir_capa1)
+    hs = [x for x in (_normalizar_capa1(h, nombres) for h in crudos_c1) if x]
+    hs += _leer_prefijo(nube, f"{pref}/capa2/hallazgos/")
+    hs += [{**h, "archivo": nombres.get(Path(h["archivo"]).name, h["archivo"])}
+           for h in _leer_prefijo(nube, f"{pref}/capa2/reglas/")]
+    descartados = _leer_prefijo(nube, f"{pref}/capa2/descartados/")
+    criterios: Dict[str, str] = {}
+    errores: List[Dict[str, Any]] = []
+    for o in nube.listar(f"{pref}/capa2/criterios/"):
+        criterios.update(nube.leer_json(o["Key"]))
+    for o in nube.listar(f"{pref}/capa2/errores/"):
+        errores += nube.leer_json(o["Key"])
+
+    # 2. Arrastrar de la versión previa lo que no se volvió a auditar
+    previos: List[Dict[str, Any]] = []
+    if m.get("version_previa"):
+        pref_prev = f"resultados/{m['lote']}/{m['version_previa']}"
+        try:
+            cuerpo = nube.s3.get_object(Bucket=nube.cfg.bucket, Key=f"{pref_prev}/consolidado/hallazgos.jsonl")
+            previos = [json.loads(x) for x in cuerpo["Body"].read().decode("utf-8").splitlines() if x.strip()]
+        except Exception:  # noqa: BLE001
+            previos = []
+        try:
+            puntos_previos = set(nube.leer_json(f"{pref_prev}/consolidado/resumen.json").get("perfil_puntos", []))
+        except Exception:  # noqa: BLE001
+            puntos_previos = set()
+        if m.get("cambiados") is not None:
+            no_auditados = set(m["archivos"]) - set(m["cambiados"])
+            hs += [{**h, "arrastrado": True} for h in previos if h["archivo"] in no_auditados]
+            for o in nube.listar(f"{pref_prev}/capa2/criterios/"):
+                for a, c in nube.leer_json(o["Key"]).items():
+                    criterios.setdefault(a, c)
+
+    # 3. Enriquecer, punto 33, deduplicar
+    fichas = {n: refs.ficha(n, i.get("proveedor", "")) for n, i in m["archivos"].items()}
+    folio_de = {n: f.get("folio", "") for n, f in fichas.items()}
+    hs += _repetidos(nube, m, m["archivos"], folio_de)
+    for h in hs:
+        h["punto"] = int(h["punto"])
+        f = fichas.get(h["archivo"], {})
+        h["proveedor"] = m["archivos"].get(h["archivo"], {}).get("proveedor") or f.get("proveedor", "")
+        h["folio"] = h.get("folio") or f.get("folio", "")
+    hs = [h for h in _dedupe(hs) if h["archivo"] in m["archivos"]]
+
+    # 4. Masivos: proveedor + punto + defecto en >= umbral archivos
+    grupos: Dict[Tuple, List[Dict[str, Any]]] = collections.defaultdict(list)
+    for h in hs:
+        if h["punto"] != 20:
+            grupos[(h["proveedor"], h["punto"], _clave_defecto(h))].append(h)
+    masivos = {k: v for k, v in grupos.items() if len({h["archivo"] for h in v}) >= int(P().get("umbral_masivo", 4))}
+    for v in masivos.values():
+        for h in v:
+            h["es_masivo"] = True
+
+    # 5. Excel
+    paginas = {}
+    for n, info in m["archivos"].items():
+        if info.get("paginas"):
+            paginas[n] = int(info["paginas"])
+    por_archivo: Dict[str, List[Dict[str, Any]]] = collections.defaultdict(list)
+    for h in hs:
+        por_archivo[h["archivo"]].append(h)
+    conteo = {a: len(v) for a, v in por_archivo.items()}
+
+    cap = Capturas(nube, m, dir_tarea)
+    wb = Workbook()
+    filas = _hoja_hallazgos(wb, por_archivo, fichas, cap)
+    n_img = _hoja_imagenes(wb, [h for h in hs if h["punto"] == 20], fichas, cap)
+    detalle_masivos = _hoja_masivos(wb, masivos, fichas, cap)
+    n_folios = _hoja_folios(wb, refs, m, conteo, criterios, paginas, fuentes)
+    _hoja_control(wb, descartados, omitidos, errores, hs)
+    ws_c = wb["CONTROL DE FALSOS POSITIVOS"]
+    for n, f in fuentes.items():
+        if not f.hay_datos:
+            pts = ", ".join(str(x) for x in P().puntos_que_requieren(n))
+            ws_c.append([pts, "(todos)", f"Puntos que requieren «{n}»", "No se recibió la fuente: no se evaluaron."])
+    comparativo = _hoja_comparativo(wb, previos, hs, fichas, puntos_previos if m.get("version_previa") else set()) \
+        if m.get("version_previa") else {}
+    cap.cerrar()
+
+    cliente = re.sub(r"[^A-Z0-9]+", "_", nube.cfg.cliente_nombre.upper()).strip("_")
+    nombre_xlsx = f"AUDITORIA_{cliente}_{m['lote']}_{m['version'].upper()}.xlsx"
+    salida = dir_tarea / nombre_xlsx
+
+    csv_io = io.StringIO()
+    w = csv.writer(csv_io)
+    w.writerow(["PROVEEDOR", "PUNTO", "NOMBRE", "ARCHIVO", "FOLIO", "PÁGINA", "DETALLE"])
+    w.writerows(detalle_masivos)
+
+    resumen = {
+        "cliente": nube.cfg.cliente, "lote": m["lote"], "version": m["version"],
+        "folios": n_folios, "archivos": len(m["archivos"]), "archivos_con_hallazgo": len(por_archivo),
+        "hallazgos": len(hs), "filas_hallazgos": filas, "masivos": len(masivos), "imagenes": n_img,
+        "descartados": len(descartados), "errores_modelo": len(errores), "omitidos_capa1": sum(omitidos.values()),
+        "capturas": cap.total, "comparativo": comparativo,
+        "por_punto": dict(collections.Counter(str(h["punto"]) for h in hs)),
+        "perfil": P().ref, "perfil_puntos": sorted(P().puntos),
+        "fuentes": {n: f.archivos for n, f in fuentes.items() if f.hay_datos},
+    }
+    _hoja_info(wb, m, nube, fuentes, resumen)
+    wb.save(salida)
+    claves = [
+        nube.subir(salida, f"{pref}/consolidado/{nombre_xlsx}"),
+        nube.escribir_bytes(f"{pref}/consolidado/hallazgos.jsonl",
+                            "".join(json.dumps(h, ensure_ascii=False) + "\n" for h in hs).encode("utf-8")),
+        nube.escribir_bytes(f"{pref}/consolidado/MASIVOS_DETALLE.csv", csv_io.getvalue().encode("utf-8-sig"),
+                            "text/csv"),
+        nube.escribir_json(f"{pref}/consolidado/resumen.json", resumen),
+    ]
+    nube.metricas({"LotesConsolidados": 1, "HallazgosConsolidados": len(hs)})
+    return {"salidas": claves, "metricas": resumen}
