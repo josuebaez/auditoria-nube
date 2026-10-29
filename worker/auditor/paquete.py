@@ -113,6 +113,20 @@ def prefijo_resultados(m: Dict[str, Any]) -> str:
     return f"resultados/{m['lote']}/{m['version']}"
 
 
+def prefijo_capa2(nube: Nube, m: Dict[str, Any], intento: Optional[str] = None) -> str:
+    """Carpeta de resultados de la segunda revisión: una por intento (fecha y hora en que se
+    encoló), para que repetirla no mezcle ni reenvíe lo del intento anterior, que se conserva.
+    Sin intento, el vigente (capa2/vigente.json, lo escribe oficina.py encolar); sin ninguno,
+    la carpeta plana de antes."""
+    base = f"{prefijo_resultados(m)}/capa2"
+    if intento is None:
+        try:
+            intento = nube.leer_json(f"{base}/vigente.json").get("intento")
+        except Exception:  # noqa: BLE001
+            intento = None
+    return f"{base}/{intento}" if intento else base
+
+
 def cargar_jsonl(p: Path) -> List[Dict[str, Any]]:
     if not p.exists():
         return []

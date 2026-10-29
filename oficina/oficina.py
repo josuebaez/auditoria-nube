@@ -190,6 +190,7 @@ def cmd_encolar(of: Oficina, a: argparse.Namespace) -> Dict[str, Any]:
     perfil_ref = resolver_perfil(of, cli["bucket"],
                                  a.perfil or cli.get("perfil") or of.cfg.get("perfil_por_omision", "general"))
 
+    intento = None
     if a.capa == "consolidar":
         tareas = [{"tipo": "consolidar", "task_id": f"consolidar-{a.lote}-{a.version}-{int(time.time())}",
                    "cliente": a.cliente, "lote": a.lote, "version": a.version, "manifiesto": key_m,
@@ -215,14 +216,16 @@ def cmd_encolar(of: Oficina, a: argparse.Namespace) -> Dict[str, Any]:
                 grupos.append(lista[i:i + grupo])
         tipo = "capa1" if a.capa == "1" else "capa2_preparar"
         sello = int(time.time())
+        intento = _nuevo_intento(of, cli["bucket"], a.lote, a.version) if a.capa == "2" else None
+        extra = {"intento": intento} if intento else {}
         tareas = [{"tipo": tipo, "task_id": f"{tipo}-{a.lote}-{a.version}-{sello}-{i:04d}", "cliente": a.cliente,
                    "lote": a.lote, "version": a.version, "manifiesto": key_m, "archivos": g, "opciones": opciones,
-                   "perfil": perfil_ref}
+                   "perfil": perfil_ref, **extra}
                   for i, g in enumerate(grupos)]
         if a.capa == "2":
             enviar = {"tipo": "capa2_enviar", "task_id": f"enviar-{a.lote}-{a.version}-{sello}",
                       "cliente": a.cliente, "lote": a.lote, "version": a.version, "manifiesto": key_m,
-                      "opciones": opciones, "perfil": perfil_ref}
+                      "opciones": opciones, "perfil": perfil_ref, **extra}
             of.etapa_definir(a.cliente, a.lote, a.version, "capa2_preparar", len(tareas), enviar)
         else:
             of.etapa_definir(a.cliente, a.lote, a.version, "capa1", len(tareas))
@@ -234,8 +237,21 @@ def cmd_encolar(of: Oficina, a: argparse.Namespace) -> Dict[str, Any]:
         if r.get("Failed"):
             sys.exit(f"SQS rechazó {len(r['Failed'])} mensajes: {r['Failed'][0]}")
     return {"encoladas": len(tareas), "capa": a.capa, "perfil": perfil_ref, "pdfs": sum(len(t.get("archivos", [])) for t in tareas),
-            "pendientes_version_previa": len(pendientes) if a.capa == "2" else None,
+            "pendientes_version_previa": len(pendientes) if a.capa == "2" else None, "intento": intento,
             "primera": tareas[0]["task_id"] if tareas else None}
+
+
+def _nuevo_intento(of: Oficina, bucket: str, lote: str, version: str) -> str:
+    """Cada segunda revisión que se encola es un intento con su propia carpeta
+    (resultados/<lote>/<versión>/capa2/<fecha_hora>/); los anteriores se conservan. Se marca
+    como vigente: es el que cuenta para el Excel."""
+    clave = f"resultados/{lote}/{version}/capa2/vigente.json"
+    intento = dt.datetime.now().strftime("%Y-%m-%d_%H%M%S")
+    previo = (_get_json(of, bucket, clave) or {}).get("intento", "")
+    if previo.startswith(intento):  # dos en el mismo segundo
+        intento += f"-{int(previo.rpartition('-')[2]) + 1 if previo != intento else 2}"
+    _put_json(of, bucket, clave, {"intento": intento, "encolado": ahora(), "anterior": previo or None})
+    return intento
 
 
 def _pendientes_ia(of: Oficina, bucket: str, m: Dict[str, Any], ya: List[str]) -> List[str]:

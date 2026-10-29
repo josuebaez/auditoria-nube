@@ -241,10 +241,21 @@ def corrida(tmp_path_factory):
             hs = [json.loads(x) for x in s3.get_object(Bucket=BUCKET, Key=pref + "hallazgos.jsonl")["Body"]
                   .read().decode().splitlines() if x]
             criterios = {}
-            for o in s3.list_objects_v2(Bucket=BUCKET, Prefix=f"resultados/{LOTE}/{v}/capa2/criterios/")["Contents"]:
+            c2 = prefijo_capa2(nube, {"lote": LOTE, "version": v})
+            for o in s3.list_objects_v2(Bucket=BUCKET, Prefix=f"{c2}/criterios/")["Contents"]:
                 criterios.update(json.loads(s3.get_object(Bucket=BUCKET, Key=o["Key"])["Body"].read()))
             return hs, criterios
+        from auditor.paquete import prefijo_capa2
         out["v02"], out["v03"] = consolidado("v02"), consolidado("v03")
+        # Se repite la segunda revisión de la v03: otro intento, en su propia carpeta.
+        out["intento_v03_1"] = prefijo_capa2(nube, {"lote": LOTE, "version": "v03"})
+        out["encolar_v03_2"] = OF.cmd_encolar(of, _ns(cliente=CLIENTE, lote=LOTE, version="v03", capa="2",
+                                                       archivos="auto", grupo=2))
+        drenar()
+        out["intento_v03_2"] = prefijo_capa2(nube, {"lote": LOTE, "version": "v03"})
+        out["v03_bis"] = consolidado("v03")
+        out["claves_capa2_v03"] = [o["Key"] for p in s3.get_paginator("list_objects_v2").paginate(
+            Bucket=BUCKET, Prefix=f"resultados/{LOTE}/v03/capa2/") for o in p.get("Contents", [])]
         out["bitacora"] = {v: json.loads(s3.get_object(Bucket=BUCKET, Key=f"resultados/{LOTE}/{v}/consolidado/"
                                                        "BITACORA_VISUALIZACIONES.json")["Body"].read())
                            for v in ("v02", "v03")}
@@ -347,6 +358,23 @@ def test_bitacora_avisa_paginas_fuera_del_tope():
     e = bitacora_visualizaciones(m, bit, [], tope=3)[0]
     assert e["generada"] is False
     assert [p["pagina"] for p in e["paginas"] if not p["generada"]] == [5]
+
+
+# --------------------------------------------------------- una carpeta por intento
+def test_cada_intento_en_su_carpeta_y_se_conserva(corrida):
+    uno, dos = corrida["intento_v03_1"], corrida["intento_v03_2"]
+    assert uno != dos and re.search(r"/capa2/\d{4}-\d{2}-\d{2}_\d{6}", dos)
+    assert corrida["encolar_v03_2"]["intento"] == dos.rsplit("/", 1)[1]
+    claves = corrida["claves_capa2_v03"]
+    for pref in (uno, dos):   # los dos intentos guardan sus hallazgos y las respuestas de la IA
+        assert any(k.startswith(f"{pref}/hallazgos/") for k in claves)
+        assert any(k.startswith(f"{pref}/respuestas/") and k.endswith(".jsonl.out") for k in claves)
+
+
+def test_repetir_la_segunda_revision_no_duplica_el_excel(corrida):
+    def resumen(hs):
+        return sorted((h["archivo"], h["punto"], h["origen"], str(h.get("pagina"))) for h in hs)
+    assert resumen(corrida["v03_bis"][0]) == resumen(corrida["v03"][0])
 
 
 # ------------------------------------------------------ Excel de revisión subido

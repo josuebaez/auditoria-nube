@@ -94,6 +94,27 @@ permisos y su propio presupuesto. La máquina que trabaja para un cliente
 Los pasos 6, 7 y 8 se encadenan solos: cuando termina la última tarea de una
 etapa, la máquina deja en la fila la tarea de la siguiente.
 
+### Dónde queda cada cosa (y por cuánto tiempo)
+
+```
+resultados/<lote>/<versión>/                     1 año
+  manifiesto.json                                lista de documentos de la versión (copia)
+  capa1/                                         resultados del Motor
+  capa2/vigente.json                             qué intento de la segunda revisión cuenta
+  capa2/<fecha_hora>/                            un intento: hallazgos, descartes, errores,
+                                                 imágenes, bitácora y respuestas de la IA
+  consolidado/                                   Excel oficial, Excel de revisión, bitácora…
+  revision/                                      Excel de revisión llenado y sus decisiones
+bedrock/…/<lote>/<versión>/<fecha_hora>/         7 días: lo que se manda a la IA (pesado,
+                                                 se puede regenerar desde los PDF)
+paquetes/<lote>/                                 14 días: PDF y paquetes de referencia
+```
+
+Cada vez que se encola la segunda revisión se crea un intento nuevo, con fecha
+y hora. Repetirla no mezcla ni reenvía lo del intento anterior, que se
+conserva. Las respuestas de la IA se copian a `capa2/<fecha_hora>/respuestas/`
+para revisarlas o rehacer un Excel sin volver a pagar.
+
 ### Qué pasa entre versiones
 
 Solo se vuelve a revisar lo que cambió, para no gastar de más. Lo demás se

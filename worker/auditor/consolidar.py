@@ -44,7 +44,7 @@ from . import fuentes as FU
 from . import imagenes as IM
 from .perfil import P
 from .nube import Nube
-from .paquete import cargar_jsonl, leer_manifiesto, materializar, prefijo_resultados
+from .paquete import cargar_jsonl, leer_manifiesto, materializar, prefijo_capa2, prefijo_resultados
 from .referencias import Referencias
 
 try:  # acciones y nombres del Motor para los hallazgos de la capa 1
@@ -179,7 +179,8 @@ def _vigente(nube: Nube, m: Dict[str, Any], carpeta: str) -> Dict[str, Any]:
     faltan = set(m["archivos"])
     out: Dict[str, Any] = {}
     for version, man in _cadena(nube, m):
-        for o in nube.listar(f"resultados/{m['lote']}/{version}/capa2/{carpeta}/"):
+        c2 = prefijo_capa2(nube, {"lote": m["lote"], "version": version})
+        for o in nube.listar(f"{c2}/{carpeta}/"):
             for a, datos in nube.leer_json(o["Key"]).items():
                 if a in faltan:
                     out[a] = datos
@@ -842,24 +843,25 @@ def ejecutar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
     refs = Referencias(paq.datos, paq.periodo)
     fuentes = FU.cargar(P(), paq.datos)
     pref = prefijo_resultados(m)
+    pref_c2 = prefijo_capa2(nube, m, tarea.get("intento"))  # intento vigente de la segunda revisión
     nombres = {Path(n).name: n for n in m["archivos"]}
 
     # 1. Recolectar
     crudos_c1 = capa1_vigente(nube, m, nombres)
     omitidos = collections.Counter(int(h["punto"]) for h in crudos_c1 if int(h.get("punto", 0)) in P().omitir_capa1)
     hs = [x for x in (_normalizar_capa1(h, nombres) for h in crudos_c1) if x]
-    hs += _leer_prefijo(nube, f"{pref}/capa2/hallazgos/")
+    hs += _leer_prefijo(nube, f"{pref_c2}/hallazgos/")
     hs += [{**h, "archivo": nombres.get(Path(h["archivo"]).name, h["archivo"])}
-           for h in _leer_prefijo(nube, f"{pref}/capa2/reglas/")]
-    descartados = _leer_prefijo(nube, f"{pref}/capa2/descartados/")
+           for h in _leer_prefijo(nube, f"{pref_c2}/reglas/")]
+    descartados = _leer_prefijo(nube, f"{pref_c2}/descartados/")
     criterios: Dict[str, str] = {}
     errores: List[Dict[str, Any]] = []
-    for o in nube.listar(f"{pref}/capa2/criterios/"):
+    for o in nube.listar(f"{pref_c2}/criterios/"):
         criterios.update(nube.leer_json(o["Key"]))
-    for o in nube.listar(f"{pref}/capa2/errores/"):
+    for o in nube.listar(f"{pref_c2}/errores/"):
         errores += nube.leer_json(o["Key"])
     archivos_ia: set = set()  # los que pasaron por la segunda revisión en esta versión
-    for o in nube.listar(f"{pref}/capa2/archivos/"):
+    for o in nube.listar(f"{pref_c2}/archivos/"):
         archivos_ia.update(nube.leer_json(o["Key"]))
 
     # 2. Arrastrar de la versión previa lo que no se volvió a auditar
@@ -883,11 +885,12 @@ def ejecutar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
             extra_hs, extra_err = arrastrar(m, previos, pendientes_prev, archivos_ia)
             hs += extra_hs
             errores += extra_err
-            for o in nube.listar(f"{pref_prev}/capa2/criterios/"):
+            c2_prev = prefijo_capa2(nube, {"lote": m["lote"], "version": m["version_previa"]})
+            for o in nube.listar(f"{c2_prev}/criterios/"):
                 for a, c in nube.leer_json(o["Key"]).items():
                     criterios.setdefault(a, c)
         omitidas: List[Dict[str, Any]] = []
-        for o in nube.listar(f"{pref}/capa2/visuales_omitidas/"):
+        for o in nube.listar(f"{pref_c2}/visuales_omitidas/"):
             omitidas += nube.leer_json(o["Key"])
         hs += visuales_conservadas(previos, omitidas, set(P().puntos_visuales))
 

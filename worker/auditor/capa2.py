@@ -32,7 +32,7 @@ from . import fuentes as FU
 from . import imagenes as IM
 from .nube import Nube
 from .perfil import P
-from .paquete import PaqueteRechazado, materializar, prefijo_resultados
+from .paquete import PaqueteRechazado, materializar, prefijo_capa2, prefijo_resultados
 from .referencias import Referencias
 
 TOKENS_POR_IMAGEN = 1500
@@ -54,8 +54,10 @@ def costo_usd(precios: Dict[str, float], tok_in: int, tok_out: int, tok_cache: i
     return usd * (precios.get("descuento_lotes", 0.5) if lotes else 1.0)
 
 
-def _pref_bedrock(m: Dict[str, Any], carpeta: str) -> str:
-    return f"bedrock/{carpeta}/{m['lote']}/{m['version']}"
+def _pref_bedrock(m: Dict[str, Any], carpeta: str, intento: Optional[str] = None) -> str:
+    """Carpeta temporal (7 días) de los envíos a Claude: una por intento, salvo los textos (por contenido)."""
+    base = f"bedrock/{carpeta}/{m['lote']}/{m['version']}"
+    return f"{base}/{intento}" if intento else base
 
 
 def _nombre_job(cliente: str, lote: str, version: str, corrida: str, n: int) -> str:
@@ -128,7 +130,8 @@ def preparar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
     fuentes = FU.cargar(perfil, paq.datos)
     cfg_img = IM.config(perfil)
     inventarios: Dict[str, List[Dict[str, Any]]] = {}  # imágenes de cada PDF (consolidar las compara)
-    pref_r = prefijo_resultados(m)
+    intento = tarea.get("intento")
+    pref_c2 = prefijo_capa2(nube, m, intento)
 
     # Páginas con imagen ya revisadas en la versión previa: no se vuelven a pagar, y consolidar
     # conserva sus hallazgos visuales (visuales_omitidas). Las de documentos que la IA no alcanzó
@@ -137,7 +140,8 @@ def preparar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
     if m.get("version_previa"):
         pref_prev = f"resultados/{m['lote']}/{m['version_previa']}"
         pendientes_prev = set(_leer_json_o(nube, f"{pref_prev}/consolidado/pendientes_ia.json", []))
-        for o in nube.listar(f"{pref_prev}/capa2/digests/"):
+        c2_prev = prefijo_capa2(nube, {"lote": m["lote"], "version": m["version_previa"]})
+        for o in nube.listar(f"{c2_prev}/digests/"):
             d = _leer_json_o(nube, o["Key"], {})
             if isinstance(d, list):  # formato anterior: lista sin archivo ni página
                 d = {"": d}
@@ -252,21 +256,21 @@ def preparar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
 
     tid = tarea["task_id"]
     if registros:
-        nube.escribir_bytes(f"{_pref_bedrock(m, 'entrada')}/{tid}.jsonl",
+        nube.escribir_bytes(f"{_pref_bedrock(m, 'entrada', intento)}/{tid}.jsonl",
                             ("\n".join(registros) + "\n").encode("utf-8"), "application/x-ndjson")
-    nube.escribir_json(f"{_pref_bedrock(m, 'mapas')}/{tid}.json", mapa)
-    nube.escribir_bytes(f"{pref_r}/capa2/reglas/{tid}.jsonl",
+    nube.escribir_json(f"{_pref_bedrock(m, 'mapas', intento)}/{tid}.json", mapa)
+    nube.escribir_bytes(f"{pref_c2}/reglas/{tid}.jsonl",
                         "".join(json.dumps(h, ensure_ascii=False) + "\n" for h in reglas).encode("utf-8"),
                         "application/x-ndjson")
-    nube.escribir_json(f"{pref_r}/capa2/digests/{tid}.json", digests_nuevos)
-    nube.escribir_json(f"{pref_r}/capa2/visuales_omitidas/{tid}.json", omitidas)
-    nube.escribir_json(f"{pref_r}/capa2/imagenes/{tid}.json", inventarios)
-    nube.escribir_json(f"{pref_r}/capa2/bitacora/{tid}.json", bitacora)
+    nube.escribir_json(f"{pref_c2}/digests/{tid}.json", digests_nuevos)
+    nube.escribir_json(f"{pref_c2}/visuales_omitidas/{tid}.json", omitidas)
+    nube.escribir_json(f"{pref_c2}/imagenes/{tid}.json", inventarios)
+    nube.escribir_json(f"{pref_c2}/bitacora/{tid}.json", bitacora)
     # Qué documentos pasaron por la segunda revisión en esta versión (los lee consolidar).
-    nube.escribir_json(f"{pref_r}/capa2/archivos/{tid}.json", sorted(paq.pdfs))
+    nube.escribir_json(f"{pref_c2}/archivos/{tid}.json", sorted(paq.pdfs))
 
     siguiente = _avanzar_etapa(nube, m, "capa2_preparar", tid)
-    return {"salidas": [f"{_pref_bedrock(m, 'entrada')}/{tid}.jsonl"],
+    return {"salidas": [f"{_pref_bedrock(m, 'entrada', intento)}/{tid}.jsonl"],
             "metricas": {"pdfs": len(paq.pdfs), "registros": len(registros), "hallazgos_regla": len(reglas),
                          "paginas_imagen": paginas_render,
                          "tokens_estimados": sum(x["tokens_estimados"] for x in mapa.values())},
@@ -274,11 +278,11 @@ def preparar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
 
 
 # ------------------------------------------------------------------- enviar
-def _mapas(nube: Nube, m: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
+def _mapas(nube: Nube, m: Dict[str, Any], intento: Optional[str] = None) -> Dict[str, Dict[str, Any]]:
     """Mapa recordId → documento. Si el mismo PDF exacto quedó en dos grupos de preparación, el
     primero es el que se revisa y los demás se anotan como copias."""
     mapa: Dict[str, Dict[str, Any]] = {}
-    for o in nube.listar(f"{_pref_bedrock(m, 'mapas')}/"):
+    for o in nube.listar(f"{_pref_bedrock(m, 'mapas', intento)}/"):
         for rid, info in nube.leer_json(o["Key"]).items():
             if rid not in mapa:
                 mapa[rid] = info
@@ -333,8 +337,10 @@ def enviar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, Any]
     from .paquete import leer_manifiesto  # evita bajar PDF: aquí no se necesitan
     m = leer_manifiesto(nube, tarea["manifiesto"])
     corrida = tarea["task_id"]
-    mapa = _mapas(nube, m)
-    entradas = [o["Key"] for o in nube.listar(f"{_pref_bedrock(m, 'entrada')}/") if o["Key"].endswith(".jsonl")]
+    intento = tarea.get("intento")
+    mapa = _mapas(nube, m, intento)
+    entradas = [o["Key"] for o in nube.listar(f"{_pref_bedrock(m, 'entrada', intento)}/")
+                if o["Key"].endswith(".jsonl")]
     total = len(mapa)
     if not total:
         nube.etapa_definir(m["lote"], m["version"], "capa2_recoger", 0, {}, corrida=corrida)
@@ -349,7 +355,7 @@ def enviar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, Any]
     if lotes:
         ya_autorizada = nube.job_obtener(_nombre_job(nube.cfg.cliente, m["lote"], m["version"], corrida, 0)) is not None
     else:
-        ya_autorizada = nube.existe(_salida_bajo_demanda(nube, m, corrida))
+        ya_autorizada = nube.existe(_salida_bajo_demanda(nube, m, corrida, intento))
     if not ya_autorizada:
         gasto = nube.gasto()
         if nube.cfg.limite_mensual and gasto["mes"] + est > nube.cfg.limite_mensual:
@@ -397,17 +403,18 @@ def enviar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, Any]
             ya_enviados += 1
             trozo.unlink()
             continue
-        key_in = f"{_pref_bedrock(m, 'jobs')}/{nombre}/entrada.jsonl"
+        key_in = f"{_pref_bedrock(m, 'jobs', intento)}/{nombre}/entrada.jsonl"
         nube.subir(trozo, key_in, "application/x-ndjson")
         # Qué documentos lleva el trabajo: recoger marca como "no analizados" los que no tengan respuesta.
-        key_ids = nube.escribir_json(f"{_pref_bedrock(m, 'jobs')}/{nombre}/ids.json",
+        key_ids = nube.escribir_json(f"{_pref_bedrock(m, 'jobs', intento)}/{nombre}/ids.json",
                                      [json.loads(x)["recordId"] for x in trozo.open("rb") if x.strip()])
-        salida = f"{_pref_bedrock(m, 'salida')}/{nombre}/"
+        salida = f"{_pref_bedrock(m, 'salida', intento)}/{nombre}/"
         n_reg = sum(1 for _ in trozo.open("rb"))
         arn = _crear_job(nube, nombre, key_in, salida, m["lote"])
         recoger = {"tipo": "capa2_recoger", "task_id": f"recoger-{nombre}", "cliente": nube.cfg.cliente,
                    "lote": m["lote"], "version": m["version"], "manifiesto": tarea["manifiesto"],
-                   "job": nombre, "salida": salida, "ids": key_ids, "lotes": True, "perfil": tarea.get("perfil")}
+                   "job": nombre, "salida": salida, "ids": key_ids, "lotes": True, "perfil": tarea.get("perfil"),
+                   "intento": intento}
         nube.job_registrar(nombre, arn, recoger, n_reg,
                            est * n_reg / max(1, total))
         trozo.unlink()
@@ -422,7 +429,7 @@ def _tarea_consolidar(m: Dict[str, Any], tarea: Dict[str, Any]) -> Dict[str, Any
     return {"tipo": "consolidar", "task_id": f"consolidar-{m['lote']}-{m['version']}",
             "cliente": m["cliente"], "lote": m["lote"], "version": m["version"],
             "manifiesto": tarea["manifiesto"], "opciones": tarea.get("opciones", {}),
-            "perfil": tarea.get("perfil")}
+            "perfil": tarea.get("perfil"), "intento": tarea.get("intento")}
 
 
 def _encolar_consolidar(nube: Nube, m: Dict[str, Any], tarea: Dict[str, Any]) -> Dict[str, Any]:
@@ -431,18 +438,19 @@ def _encolar_consolidar(nube: Nube, m: Dict[str, Any], tarea: Dict[str, Any]) ->
     return t
 
 
-def _salida_bajo_demanda(nube: Nube, m: Dict[str, Any], corrida: str) -> str:
+def _salida_bajo_demanda(nube: Nube, m: Dict[str, Any], corrida: str, intento: Optional[str] = None) -> str:
     nombre = _nombre_job(nube.cfg.cliente, m["lote"], m["version"], corrida, 999)
-    return f"{_pref_bedrock(m, 'salida')}/{nombre}/bajo_demanda.jsonl.out"
+    return f"{_pref_bedrock(m, 'salida', intento)}/{nombre}/bajo_demanda.jsonl.out"
 
 
 def _bajo_demanda(nube: Nube, m: Dict[str, Any], tarea: Dict[str, Any], entradas: List[str],
                   dir_tarea: Path, total: int) -> Dict[str, Any]:
     """Menos registros que el mínimo de lotes: se llama al modelo directamente."""
     corrida = tarea["task_id"]
+    intento = tarea.get("intento")
     nombre = _nombre_job(nube.cfg.cliente, m["lote"], m["version"], corrida, 999)
-    salida = f"{_pref_bedrock(m, 'salida')}/{nombre}/"
-    key_out = _salida_bajo_demanda(nube, m, corrida)
+    salida = f"{_pref_bedrock(m, 'salida', intento)}/{nombre}/"
+    key_out = _salida_bajo_demanda(nube, m, corrida, intento)
     if not nube.existe(key_out):  # si un intento anterior ya guardó las respuestas, no se vuelve a pagar
         lineas: List[str] = []
         for key in entradas:
@@ -467,7 +475,7 @@ def _bajo_demanda(nube: Nube, m: Dict[str, Any], tarea: Dict[str, Any], entradas
     nube.etapa_definir(m["lote"], m["version"], "capa2_recoger", 1, _tarea_consolidar(m, tarea), corrida=corrida)
     rec = recoger(nube, {"tipo": "capa2_recoger", "task_id": f"recoger-{nombre}", "lote": m["lote"],
                          "version": m["version"], "manifiesto": tarea["manifiesto"], "job": nombre,
-                         "salida": salida, "lotes": False, "registrado": False}, dir_tarea)
+                         "salida": salida, "lotes": False, "registrado": False, "intento": intento}, dir_tarea)
     rec["metricas"].update({"registros": total, "modo": "bajo_demanda"})
     return rec
 
@@ -533,8 +541,9 @@ def validar(h: Dict[str, Any], doc: Optional[EX.Documento], paginas_imagen: List
 def recoger(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, Any]:
     from .paquete import leer_manifiesto
     m = leer_manifiesto(nube, tarea["manifiesto"])
-    pref_r = prefijo_resultados(m)
-    mapa = _mapas(nube, m)
+    intento = tarea.get("intento")
+    pref_c2 = prefijo_capa2(nube, m, intento)
+    mapa = _mapas(nube, m, intento)
     lotes = bool(tarea.get("lotes", True))
     estado = tarea.get("estado_bedrock", "")
     salidas = [o["Key"] for o in nube.listar(tarea["salida"]) if o["Key"].endswith(".jsonl.out")]
@@ -601,13 +610,18 @@ def recoger(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, Any
                                                    f"sin respuesta para este documento"})
 
     job = tarea["job"]
-    nube.escribir_bytes(f"{pref_r}/capa2/hallazgos/{job}.jsonl",
+    nube.escribir_bytes(f"{pref_c2}/hallazgos/{job}.jsonl",
                         "".join(json.dumps(h, ensure_ascii=False) + "\n" for h in hallazgos).encode("utf-8"))
-    nube.escribir_bytes(f"{pref_r}/capa2/descartados/{job}.jsonl",
+    nube.escribir_bytes(f"{pref_c2}/descartados/{job}.jsonl",
                         "".join(json.dumps(h, ensure_ascii=False) + "\n" for h in descartados).encode("utf-8"))
-    nube.escribir_json(f"{pref_r}/capa2/criterios/{job}.json", criterios)
+    nube.escribir_json(f"{pref_c2}/criterios/{job}.json", criterios)
+    # Respaldo de lo que respondió Claude (bedrock/ se borra a los 7 días; resultados/ dura un año):
+    # permite rehacer el Excel o revisar una respuesta sin volver a pagar.
+    for key in salidas:
+        nube.copiar(key, f"{pref_c2}/respuestas/{job}/{Path(key).name}")
+    nube.escribir_json(f"{pref_c2}/respuestas/mapa.json", mapa)
     if errores:
-        nube.escribir_json(f"{pref_r}/capa2/errores/{job}.json", errores)
+        nube.escribir_json(f"{pref_c2}/errores/{job}.json", errores)
 
     usd = costo_usd(nube.cfg.precios, tok_in, tok_out, tok_cache, lotes)
     # En un reintento el gasto ya está sumado: tampoco se repite la métrica (la usa la alarma de gasto diario).
@@ -619,7 +633,7 @@ def recoger(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, Any
     if tarea.get("registrado", True):
         nube.job_marcar(job, "recogido")
     siguiente = _avanzar_etapa(nube, m, "capa2_recoger", tarea["task_id"])
-    return {"salidas": [f"{pref_r}/capa2/hallazgos/{job}.jsonl"],
+    return {"salidas": [f"{pref_c2}/hallazgos/{job}.jsonl"],
             "metricas": {"hallazgos": len(hallazgos), "descartados": len(descartados), "errores": len(errores),
                          "tokens_entrada": tok_in, "tokens_salida": tok_out, "costo_usd": round(usd, 4)},
             "siguiente": siguiente}
