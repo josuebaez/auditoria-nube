@@ -126,29 +126,31 @@ def preparar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
     fuentes = FU.cargar(perfil, paq.datos)
     pref_r = prefijo_resultados(m)
 
-    # Digests de páginas ya revisadas en la versión previa (solo imágenes nuevas). Las de los
-    # documentos que la IA no alcanzó a analizar no cuentan como revisadas.
-    vistos: set = set()
+    # Páginas con imagen ya revisadas en la versión previa: no se vuelven a pagar, y consolidar
+    # conserva sus hallazgos visuales (visuales_omitidas). Las de documentos que la IA no alcanzó
+    # a analizar no cuentan como revisadas.
+    vistos: Dict[str, List[Tuple[str, Any]]] = {}  # digest → [(archivo, página)] donde se revisó
     if m.get("version_previa"):
         pref_prev = f"resultados/{m['lote']}/{m['version_previa']}"
         pendientes_prev = set(_leer_json_o(nube, f"{pref_prev}/consolidado/pendientes_ia.json", []))
         for o in nube.listar(f"{pref_prev}/capa2/digests/"):
-            try:
-                d = nube.leer_json(o["Key"])
-            except Exception:  # noqa: BLE001
-                continue
-            if isinstance(d, dict):  # {archivo: [digests]}
-                for archivo, ds in d.items():
-                    if archivo not in pendientes_prev:
-                        vistos.update(ds)
-            else:  # formato anterior: lista sin archivo
-                vistos.update(d)
+            d = _leer_json_o(nube, o["Key"], {})
+            if isinstance(d, list):  # formato anterior: lista sin archivo ni página
+                d = {"": d}
+            for archivo, paginas in d.items():
+                if archivo in pendientes_prev:
+                    continue
+                pares = paginas.items() if isinstance(paginas, dict) else ((None, x) for x in paginas)
+                for pagina, dg in pares:
+                    vistos.setdefault(dg, []).append((archivo, int(pagina) if str(pagina).isdigit() else None))
 
     sis = sistema()
     registros: List[str] = []
     mapa: Dict[str, Dict[str, Any]] = {}
     reglas: List[Dict[str, Any]] = []
-    digests_nuevos: Dict[str, List[str]] = {}  # por archivo: si la IA no lo analiza, sus imágenes se vuelven a mandar
+    # {archivo: {página: digest}}: si la IA no analiza el archivo, sus imágenes se vuelven a mandar.
+    digests_nuevos: Dict[str, Dict[str, str]] = {}
+    omitidas: List[Dict[str, Any]] = []  # páginas que no se mandan porque ya se revisaron
     paginas_render = 0
 
     for nombre, ruta in sorted(paq.pdfs.items()):
@@ -167,6 +169,10 @@ def preparar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
         ficha = refs.ficha(nombre, info.get("proveedor", ""))
         for h in EX.aplicar_reglas(doc, reglas_perfil):
             reglas.append({**h, "archivo": nombre})
+        rid = f"{info['sha256'][:24]}"
+        if rid in mapa:  # copia exacta de otro documento (otro folio): la IA lo revisa una sola vez
+            mapa[rid].setdefault("copias", []).append(nombre)
+            continue
         contexto_fuentes, con_fuentes = "", []
         for fnombre, fuente in fuentes.items():
             if not fuente.hay_datos:
@@ -186,9 +192,12 @@ def preparar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
             for n, jpg in renders.items():
                 d = EX.digest(jpg)
                 if d in vistos:
+                    # La misma imagen puede estar en varios documentos: se prefiere la de este mismo.
+                    de = next((x for x in vistos[d] if x[0] == nombre), vistos[d][0])
+                    omitidas.append({"archivo": nombre, "pagina": n, "de_archivo": de[0], "de_pagina": de[1]})
                     continue
                 imagenes.append((n, jpg))
-                digests_nuevos.setdefault(nombre, []).append(d)
+                digests_nuevos.setdefault(nombre, {})[str(n)] = d
                 if len(imagenes) >= int(cfg_r["max_paginas_por_pdf"]):
                     break
         paginas_render += len(imagenes)
@@ -210,7 +219,6 @@ def preparar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
                                                           "data": base64.b64encode(jpg).decode()}})
         contenido.append({"type": "text", "text": usuario})
 
-        rid = f"{info['sha256'][:24]}"
         registros.append(json.dumps({"recordId": rid, "modelInput": {
             "anthropic_version": "bedrock-2023-05-31",
             "max_tokens": int(perfil.get("max_tokens_salida", 2500)),
@@ -233,6 +241,7 @@ def preparar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
                         "".join(json.dumps(h, ensure_ascii=False) + "\n" for h in reglas).encode("utf-8"),
                         "application/x-ndjson")
     nube.escribir_json(f"{pref_r}/capa2/digests/{tid}.json", digests_nuevos)
+    nube.escribir_json(f"{pref_r}/capa2/visuales_omitidas/{tid}.json", omitidas)
     # Qué documentos pasaron por la segunda revisión en esta versión (los lee consolidar).
     nube.escribir_json(f"{pref_r}/capa2/archivos/{tid}.json", sorted(paq.pdfs))
 
@@ -246,10 +255,28 @@ def preparar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
 
 # ------------------------------------------------------------------- enviar
 def _mapas(nube: Nube, m: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
+    """Mapa recordId → documento. Si el mismo PDF exacto quedó en dos grupos de preparación, el
+    primero es el que se revisa y los demás se anotan como copias."""
     mapa: Dict[str, Dict[str, Any]] = {}
     for o in nube.listar(f"{_pref_bedrock(m, 'mapas')}/"):
-        mapa.update(nube.leer_json(o["Key"]))
+        for rid, info in nube.leer_json(o["Key"]).items():
+            if rid not in mapa:
+                mapa[rid] = info
+                continue
+            copias = mapa[rid].setdefault("copias", [])
+            for a in [info["archivo"], *info.get("copias", [])]:
+                if a != mapa[rid]["archivo"] and a not in copias:
+                    copias.append(a)
     return mapa
+
+
+def _sin_repetidos(lineas, vistos: set):
+    """Cada documento se manda a la IA una sola vez aunque aparezca en dos grupos (copia exacta)."""
+    for linea in lineas:
+        rid = json.loads(linea)["recordId"]
+        if rid not in vistos:
+            vistos.add(rid)
+            yield linea
 
 
 def enviar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, Any]:
@@ -289,10 +316,11 @@ def enviar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, Any]
     # Juntar registros en trozos (máx. registros y ~900 MB por archivo).
     trozos: List[Path] = []
     actual, n_act, bytes_act = None, 0, 0
+    rids: set = set()
     for key in entradas:
         local = nube.bajar(key, dir_tarea / "in" / Path(key).name)
         with local.open("rb") as f:
-            for linea in f:
+            for linea in _sin_repetidos((x for x in f if x.strip()), rids):
                 if actual is None or n_act >= nube.cfg.bedrock_max or bytes_act + len(linea) > 900 * 2**20:
                     if actual:
                         actual.close()
@@ -366,6 +394,7 @@ def _bajo_demanda(nube: Nube, m: Dict[str, Any], tarea: Dict[str, Any], entradas
         for key in entradas:
             lineas += [x for x in nube.s3.get_object(Bucket=nube.cfg.bucket, Key=key)["Body"].read()
                        .decode("utf-8").splitlines() if x.strip()]
+        lineas = list(_sin_repetidos(lineas, set()))
 
         def _uno(linea: str) -> str:
             reg = json.loads(linea)
@@ -475,8 +504,10 @@ def recoger(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, Any
             respondidos.add(r.get("recordId"))
             info = mapa.get(r.get("recordId"), {})
             archivo = info.get("archivo", r.get("recordId"))
+            # Las copias exactas (otros folios) reciben el mismo resultado: se revisó y se pagó una vez.
+            todos = [archivo, *info.get("copias", [])]
             if r.get("error") or "modelOutput" not in r:
-                errores.append({"archivo": archivo, "error": r.get("error")})
+                errores += [{"archivo": a, "error": r.get("error")} for a in todos]
                 continue
             out = r["modelOutput"]
             u = out.get("usage", {})
@@ -486,28 +517,34 @@ def recoger(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, Any
             try:
                 datos = _json_de(_texto_respuesta(out))
             except Exception as e:  # noqa: BLE001
-                errores.append({"archivo": archivo, "error": f"respuesta no es JSON: {e}"})
+                errores += [{"archivo": a, "error": f"respuesta no es JSON: {e}"} for a in todos]
                 continue
-            if datos.get("criterio_materialidad"):
-                criterios[archivo] = str(datos["criterio_materialidad"]).upper()
             doc = _cargar_texto(nube, m, info.get("sha256", ""), textos)
+            validos, invalidos = [], []
             for h in datos.get("hallazgos", []) or []:
                 ok, motivo = validar(h, doc, info.get("paginas_imagen", []), info.get("con_fuentes", []))
-                base = {"origen": "capa2", "archivo": archivo, "proveedor": info.get("proveedor", ""),
-                        "folio": info.get("folio", "")}
                 if ok:
-                    hallazgos.append({**base, **{k: h.get(k) for k in
-                                      ("punto", "pagina", "defecto", "cita", "detectado", "contraste",
-                                       "porque", "accion")}})
+                    validos.append({k: h.get(k) for k in ("punto", "pagina", "defecto", "cita", "detectado",
+                                                           "contraste", "porque", "accion")})
                 else:
-                    descartados.append({**base, "punto": h.get("punto"), "candidato": h.get("detectado", ""),
-                                        "motivo": f"validación automática: {motivo}"})
-            for d in datos.get("descartados", []) or []:
-                descartados.append({"origen": "capa2", "archivo": archivo, "punto": d.get("punto"),
-                                    "candidato": d.get("candidato", ""), "motivo": d.get("motivo", "")})
+                    invalidos.append({"punto": h.get("punto"), "candidato": h.get("detectado", ""),
+                                      "motivo": f"validación automática: {motivo}"})
+            invalidos += [{"punto": d.get("punto"), "candidato": d.get("candidato", ""), "motivo": d.get("motivo", "")}
+                          for d in datos.get("descartados", []) or []]
+            for a in todos:
+                base = {"origen": "capa2", "archivo": a, "proveedor": info.get("proveedor", "") if a == archivo else "",
+                        "folio": info.get("folio", "") if a == archivo else ""}
+                if a != archivo:
+                    base["revision_compartida_con"] = archivo
+                if datos.get("criterio_materialidad"):
+                    criterios[a] = str(datos["criterio_materialidad"]).upper()
+                hallazgos += [{**base, **h} for h in validos]
+                descartados += [{**base, **d} for d in invalidos]
     for rid in sorted(esperados - respondidos):
-        errores.append({"archivo": mapa.get(rid, {}).get("archivo", rid),
-                        "error": f"el trabajo terminó en «{estado or 'desconocido'}» sin respuesta para este documento"})
+        info = mapa.get(rid, {})
+        for a in [info.get("archivo", rid), *info.get("copias", [])]:
+            errores.append({"archivo": a, "error": f"el trabajo terminó en «{estado or 'desconocido'}» "
+                                                   f"sin respuesta para este documento"})
 
     job = tarea["job"]
     nube.escribir_bytes(f"{pref_r}/capa2/hallazgos/{job}.jsonl",
@@ -520,9 +557,10 @@ def recoger(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, Any
 
     usd = costo_usd(nube.cfg.precios, tok_in, tok_out, tok_cache, lotes)
     # En un reintento el gasto ya está sumado: tampoco se repite la métrica (la usa la alarma de gasto diario).
-    if nube.gasto_sumar(usd, tok_in, tok_out, tok_cache, len(criterios) + len(errores), clave=job):
+    pdfs = len(respondidos | esperados)  # documentos mandados a la IA (las copias no cuentan)
+    if nube.gasto_sumar(usd, tok_in, tok_out, tok_cache, pdfs, clave=job):
         nube.metricas({"CostoModeloUSD": usd, "TokensEntrada": tok_in, "TokensSalida": tok_out,
-                       "PDFsCapa2": len(criterios) + len(errores), "HallazgosCapa2": len(hallazgos),
+                       "PDFsCapa2": pdfs, "HallazgosCapa2": len(hallazgos),
                        "ErroresModelo": len(errores)})
     if tarea.get("registrado", True):
         nube.job_marcar(job, "recogido")

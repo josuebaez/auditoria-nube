@@ -94,6 +94,27 @@ permisos y su propio presupuesto. La máquina que trabaja para un cliente
 Los pasos 6, 7 y 8 se encadenan solos: cuando termina la última tarea de una
 etapa, la máquina deja en la fila la tarea de la siguiente.
 
+### Qué pasa entre versiones
+
+Solo se vuelve a revisar lo que cambió, para no gastar de más. Lo demás se
+resuelve así:
+
+- **Hallazgos del Motor que no se corrigieron:** si un documento no cambió, se
+  toma su resultado de la versión más reciente en que el Motor sí lo revisó
+  (aunque esa versión no haya tenido Excel). Lo no corregido se mantiene; lo
+  corregido desaparece. Para seguir la cadena de versiones, `oficina.py subir`
+  guarda una copia del manifiesto en `resultados/<lote>/<versión>/`, que dura
+  un año.
+- **Imágenes:** la IA revisa las páginas que traen imagen o diagrama (hasta
+  `render.max_paginas_por_pdf` por documento, a `render.dpi`; se ajustan en el
+  perfil). Se compara la página completa, con la imagen, su pie y el texto.
+  Si no cambió, no se vuelve a mandar y se conservan sus hallazgos visuales
+  (`capa2/visuales_omitidas/`). Si cambió algo, se revisa de nuevo.
+- **Copias exactas** (el mismo PDF en dos folios): la IA revisa una y el
+  resultado se aplica a las dos, con la marca `revision_compartida_con`. Se
+  paga una sola vez. El punto 33 (informe repetido entre folios) las sigue
+  marcando, como pide el catálogo.
+
 ### Documentos que la IA no alcanzó a analizar
 
 No se reintentan dentro de la misma versión (para no gastar de más). En cambio:
@@ -377,6 +398,15 @@ fallido no detiene el lote y que la siguiente versión lo vuelve a mandar.
 
 ```bash
 python -m pytest pruebas/prueba_pendientes.py -v
+```
+
+Prueba de versiones (tampoco necesita el Motor; lo simula): recorre un lote en
+tres versiones y comprueba que lo no corregido se mantiene, que una copia
+exacta se paga una vez y que una foto sin cambios no se vuelve a pagar ni
+pierde su hallazgo.
+
+```bash
+python -m pytest pruebas/prueba_versiones.py -v
 ```
 
 También conviene correr, después de cambiar algo en `infra/`:

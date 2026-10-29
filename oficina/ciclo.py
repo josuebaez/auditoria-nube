@@ -23,7 +23,7 @@ import sys
 import time
 from pathlib import Path
 
-from comun import Oficina, valor
+from comun import Oficina, consola_utf8, valor
 import oficina as OF
 
 
@@ -71,6 +71,7 @@ def _hallazgos_capa1(of: Oficina, cliente: str, lote: str, version: str) -> list
 
 
 def main() -> None:
+    consola_utf8()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--cliente", required=True)
     ap.add_argument("--lote", required=True)

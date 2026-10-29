@@ -256,6 +256,20 @@ Cada hallazgo debe traer una cita textual del documento, y el sistema
 comprueba que esa cita exista en el PDF. Si no existe, el hallazgo se descarta
 y queda anotado en CONTROL DE FALSOS POSITIVOS.
 
+**Si un error no se corrigió, ¿sigue apareciendo en la versión siguiente?**
+Sí. Aunque el documento no se vuelva a revisar (porque no cambió), sus
+hallazgos se mantienen hasta que se corrijan. En los documentos que sí
+cambiaron pueden aparecer hallazgos nuevos.
+
+**¿Las imágenes se revisan en cada versión?**
+Se revisan la primera vez. Si la página con la imagen no cambia (ni la imagen,
+ni su pie, ni el texto de esa página), no se vuelve a pagar y sus hallazgos se
+mantienen. Si cambia algo, se revisa de nuevo.
+
+**¿Qué pasa si el mismo PDF está en dos folios?**
+La IA lo revisa una sola vez y el resultado aparece en los dos folios. Además,
+el catálogo lo marca en el punto 33 (informe repetido entre folios).
+
 **¿Por qué la IA no vuelve a intentar sola un documento que no alcanzó a analizar?**
 Para no gastar de más. Queda anotado en el Excel y se revisa en la siguiente
 versión; así solo se paga una vez más por ese documento.

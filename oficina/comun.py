@@ -112,5 +112,14 @@ def ahora() -> str:
     return dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
 
 
+def consola_utf8() -> None:
+    """En Windows, con la salida redirigida (Hermes, el Programador de tareas), Python escribe en
+    cp1252 y se detiene con error ante «→», «…» o algunos acentos. Se fuerza UTF-8."""
+    import sys
+    for flujo in (sys.stdout, sys.stderr):
+        if hasattr(flujo, "reconfigure"):
+            flujo.reconfigure(encoding="utf-8", errors="replace")
+
+
 def imprimir_json(datos: Any) -> None:
     print(json.dumps(datos, ensure_ascii=False, indent=1, default=str))

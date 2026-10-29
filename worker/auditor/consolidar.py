@@ -122,6 +122,47 @@ def _leer_prefijo(nube: Nube, prefijo: str, sufijo: str = ".jsonl") -> List[Dict
     return out
 
 
+def _manifiesto_de(nube: Nube, lote: str, version: str) -> Optional[Dict[str, Any]]:
+    """La copia en resultados/ dura lo que los resultados; la de paquetes/ se borra a los 14 días."""
+    for key in (f"resultados/{lote}/{version}/manifiesto.json", f"paquetes/{lote}/{version}/manifiesto.json"):
+        try:
+            return nube.leer_json(key)
+        except Exception:  # noqa: BLE001
+            continue
+    return None
+
+
+def capa1_vigente(nube: Nube, m: Dict[str, Any], nombres: Dict[str, str]) -> List[Dict[str, Any]]:
+    """Hallazgos crudos del Motor vigentes para cada documento de esta versión.
+
+    El Motor solo revisa lo que cambió. Para lo demás se toma su resultado de la versión más
+    reciente en que sí se revisó, siempre que el documento no haya cambiado desde entonces: así lo
+    que no se corrigió se mantiene (PERSISTE) y lo corregido desaparece (CORREGIDO).
+    """
+    faltan = set(m["archivos"])
+    crudos: List[Dict[str, Any]] = []
+    version, man = m["version"], m
+    while version and man and faltan:
+        pref = f"resultados/{m['lote']}/{version}/capa1/"
+        auditados: set = set()
+        for o in nube.listar(f"{pref}archivos/"):
+            auditados.update(nube.leer_json(o["Key"]))
+        if not auditados and any(o["Key"].endswith(".jsonl") for o in nube.listar(pref)):
+            # Resultados anteriores a este registro: el Motor revisó lo cambiado (o todo).
+            auditados = set(man["cambiados"]) if man.get("cambiados") is not None else set(man["archivos"])
+        tomar = faltan & auditados
+        if tomar:
+            crudos += [h for h in _leer_prefijo(nube, pref) if "punto" in h
+                       and nombres.get(Path(str(h.get("archivo", ""))).name, h.get("archivo")) in tomar]
+        faltan -= tomar
+        if man.get("cambiados") is None:
+            break  # sin versión previa con el mismo contenido
+        faltan -= set(man["cambiados"])  # cambiaron aquí sin pasar por el Motor: lo anterior ya no aplica
+        version = man.get("version_previa")
+        man = _manifiesto_de(nube, m["lote"], version) if version else None
+    return crudos
+
+
 # ------------------------------------------------------------------ punto 33
 def _repetidos(nube: Nube, m: Dict[str, Any], archivos: Dict[str, Dict[str, Any]],
                folio_de: Dict[str, str]) -> List[Dict[str, Any]]:
@@ -432,19 +473,38 @@ NO_ANALIZADO = "La IA no alcanzó a analizar este documento; se revisará en la 
 
 def arrastrar(m: Dict[str, Any], previos: List[Dict[str, Any]], pendientes_prev: List[str],
               archivos_ia: set) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
-    """Qué se trae de la versión previa para los documentos que no cambiaron.
+    """Qué se trae de la versión previa para los documentos que no cambiaron (lo del Motor no: eso
+    lo resuelve capa1_vigente).
 
-    - Si el documento no pasó por la segunda revisión en esta versión: todos sus hallazgos previos.
-    - Si sí pasó (p. ej. porque la IA no lo alcanzó a analizar antes, o se encoló con «todos»): solo
-      los de la capa 1, que no se volvió a correr; los de la IA y las reglas ya son nuevos.
+    - Si el documento no pasó por la segunda revisión en esta versión: sus hallazgos previos de la
+      IA y de las reglas.
+    - Si sí pasó (p. ej. porque la IA no lo alcanzó a analizar antes, o se encoló con «todos»): nada;
+      lo de la IA y las reglas ya es nuevo.
     - Si estaba pendiente de la IA y tampoco se revisó ahora: sigue pendiente (nunca aparece limpio).
     """
     sin_cambio = set(m["archivos"]) - set(m.get("cambiados") or [])
     hs = [{**h, "arrastrado": True} for h in previos
-          if h["archivo"] in sin_cambio and (h["archivo"] not in archivos_ia or h.get("origen") == "capa1")]
+          if h["archivo"] in sin_cambio and h["archivo"] not in archivos_ia and h.get("origen") != "capa1"]
     errores = [{"archivo": a, "error": f"pendiente desde la versión {m['version_previa']}", "arrastrado": True}
                for a in sorted(set(pendientes_prev) & sin_cambio - archivos_ia)]
     return hs, errores
+
+
+def visuales_conservadas(previos: List[Dict[str, Any]], omitidas: List[Dict[str, Any]],
+                         visuales: set) -> List[Dict[str, Any]]:
+    """Una página con imagen que no cambió no se vuelve a mandar a la IA (no se paga dos veces);
+    sus hallazgos visuales de la versión previa se conservan en la misma página. Si no, una imagen
+    mal diseñada que no se corrigió desaparecería y el COMPARATIVO la daría por CORREGIDA."""
+    visuales = visuales - {30, 41}  # visuales que también se citan con texto: esos se revisan con el texto
+    por_pagina: Dict[Tuple, List[Dict[str, Any]]] = collections.defaultdict(list)
+    for h in previos:
+        if int(h["punto"]) in visuales:
+            por_pagina[(h["archivo"], h.get("pagina"))].append(h)
+    out = []
+    for o in omitidas:
+        for h in por_pagina.get((o["de_archivo"], o["de_pagina"]), []):
+            out.append({**h, "archivo": o["archivo"], "pagina": o["pagina"], "folio": "", "arrastrado": True})
+    return out
 
 
 def _hoja_control(wb, descartados, omitidos_c1: collections.Counter, errores, todos) -> None:
@@ -526,7 +586,7 @@ def ejecutar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
     nombres = {Path(n).name: n for n in m["archivos"]}
 
     # 1. Recolectar
-    crudos_c1 = [x for x in _leer_prefijo(nube, f"{pref}/capa1/") if "punto" in x]
+    crudos_c1 = capa1_vigente(nube, m, nombres)
     omitidos = collections.Counter(int(h["punto"]) for h in crudos_c1 if int(h.get("punto", 0)) in P().omitir_capa1)
     hs = [x for x in (_normalizar_capa1(h, nombres) for h in crudos_c1) if x]
     hs += _leer_prefijo(nube, f"{pref}/capa2/hallazgos/")
@@ -567,6 +627,10 @@ def ejecutar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
             for o in nube.listar(f"{pref_prev}/capa2/criterios/"):
                 for a, c in nube.leer_json(o["Key"]).items():
                     criterios.setdefault(a, c)
+        omitidas: List[Dict[str, Any]] = []
+        for o in nube.listar(f"{pref}/capa2/visuales_omitidas/"):
+            omitidas += nube.leer_json(o["Key"])
+        hs += visuales_conservadas(previos, omitidas, set(P().puntos_visuales))
 
     pendientes = sorted({e.get("archivo") for e in errores if e.get("archivo") in m["archivos"]})
 

@@ -34,6 +34,8 @@ from rich.progress_bar import ProgressBar
 from rich.table import Table
 from rich.text import Text
 
+from comun import consola_utf8
+
 AHORA = lambda: dt.datetime.now(dt.timezone.utc)  # noqa: E731
 
 # USD por hora bajo demanda (us-east-1, Linux). Verificar y ajustar en oficina.yaml → precios_instancia.
@@ -345,6 +347,7 @@ def vista(d: Dict[str, Any], intervalo: int) -> Group:
 
 
 def main() -> None:
+    consola_utf8()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--intervalo", type=int, default=30)
     ap.add_argument("--una-vez", dest="una_vez", action="store_true")

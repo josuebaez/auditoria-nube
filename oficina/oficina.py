@@ -29,7 +29,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from comun import Oficina, ahora, consultar, imprimir_json, valor
+from comun import Oficina, ahora, consola_utf8, consultar, imprimir_json, valor
 from huella import huella_motor
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "worker"))
@@ -165,8 +165,12 @@ def cmd_subir(of: Oficina, a: argparse.Namespace) -> Dict[str, Any]:
         "motor_huella": huella, "creado": ahora(), "referencias": f"{pref}/referencias.tar.gz",
         "archivos": archivos, "cambiados": cambiados,
     }
-    s3.put_object(Bucket=bucket, Key=f"{pref}/manifiesto.json",
-                  Body=json.dumps(manifiesto, ensure_ascii=False).encode("utf-8"), ContentType="application/json")
+    cuerpo = json.dumps(manifiesto, ensure_ascii=False).encode("utf-8")
+    s3.put_object(Bucket=bucket, Key=f"{pref}/manifiesto.json", Body=cuerpo, ContentType="application/json")
+    # Copia que dura lo que los resultados (paquetes/ se borra a los 14 días): con ella la consolidación
+    # sigue la cadena de versiones para arrastrar lo que no se corrigió.
+    s3.put_object(Bucket=bucket, Key=f"resultados/{a.lote}/{a.version}/manifiesto.json", Body=cuerpo,
+                  ContentType="application/json")
     return {"manifiesto": f"{pref}/manifiesto.json", "archivos": len(archivos),
             "subidos": len(por_subir), "gb_subidos": round(total_bytes / 2**30, 3),
             "mbps": round(total_bytes * 8 / seg / 1e6, 1), "segundos": round(seg, 1),
@@ -607,6 +611,7 @@ def _sincronizar(of: Oficina) -> Dict[str, Any]:
 
 # -------------------------------------------------------------------- main
 def main() -> None:
+    consola_utf8()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     base = argparse.ArgumentParser(add_help=False)
     base.add_argument("--json", action="store_true", help="salida en JSON (para Hermes)")

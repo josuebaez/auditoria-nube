@@ -58,6 +58,9 @@ def ejecutar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
     if xlsx.exists():
         salidas.append(nube.subir(xlsx, f"{pref}/capa1/{tarea['task_id']}.xlsx"))
 
+    # Qué documentos revisó el Motor en esta versión: consolidar toma de aquí (o de versiones
+    # anteriores, si el documento no cambió) los hallazgos de la capa 1 de cada documento.
+    nube.escribir_json(f"{pref}/capa1/archivos/{tarea['task_id']}.json", sorted(paq.pdfs))
     nube.etapa_avanzar(paq.lote, paq.version, "capa1", tarea["task_id"])  # avance para el monitor
     segundos = round(time.time() - t0, 1)
     nube.metricas({"PDFsCapa1": len(paq.pdfs), "HallazgosCapa1": len(hallazgos),

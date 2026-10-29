@@ -82,7 +82,8 @@ PREVIOS = [{"archivo": "b.pdf", "origen": "capa1", "punto": 5},
 def test_pendiente_revisado_en_esta_version():
     # b.pdf no cambió pero estaba pendiente y ahora sí pasó por la IA (junto con a.pdf, que cambió).
     hs, errores = arrastrar(_m(["a.pdf"]), PREVIOS, ["b.pdf"], archivos_ia={"a.pdf", "b.pdf"})
-    assert {(h["archivo"], h["origen"]) for h in hs} == {("b.pdf", "capa1"), ("c.pdf", "capa1"), ("c.pdf", "capa2")}
+    # Lo del Motor no se arrastra de aquí (lo resuelve capa1_vigente); de b.pdf lo de la IA ya es nuevo.
+    assert {(h["archivo"], h["origen"]) for h in hs} == {("c.pdf", "capa2")}
     assert errores == []
 
 
@@ -93,9 +94,9 @@ def test_pendiente_no_revisado_sigue_pendiente():
 
 
 def test_con_todos_no_duplica_hallazgos_de_la_ia():
-    # Segunda revisión con --archivos todos: lo de la IA es nuevo; de la capa 1 se arrastra lo que no se volvió a correr.
+    # Segunda revisión con --archivos todos: todo lo de la IA es nuevo, nada se arrastra.
     hs, _ = arrastrar(_m(["a.pdf"]), PREVIOS, [], archivos_ia={"a.pdf", "b.pdf", "c.pdf", "d.pdf"})
-    assert {h["origen"] for h in hs} == {"capa1"}
+    assert hs == []
 
 
 def test_pendiente_que_cambio_no_se_arrastra():

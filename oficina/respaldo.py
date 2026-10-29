@@ -277,6 +277,9 @@ def restaurar(zip_path: Path, en: Path) -> Dict[str, Any]:
 
 # ------------------------------------------------------------------------ main
 def main() -> int:
+    for flujo in (sys.stdout, sys.stderr):  # UTF-8 aunque Windows redirija la salida (ver comun.consola_utf8)
+        if hasattr(flujo, "reconfigure"):
+            flujo.reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--config", help="ruta de oficina.yaml")
     ap.add_argument("--probar", action="store_true")
