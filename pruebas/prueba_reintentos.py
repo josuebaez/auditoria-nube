@@ -115,7 +115,7 @@ def _etapa(nube: Nube) -> dict:
 
 
 def test_falla_a_media_corrida_no_duplica(nube, tmp_path):
-    _preparar(nube, 250)                      # 3 trabajos: 100 + 100 + 50
+    _preparar(nube, 250)                      # 3 trabajos parejos: 84 + 83 + 83
     nube.bedrock.fallar_en = 2
     with pytest.raises(Falla):
         _enviar(nube, _tarea(), tmp_path)
@@ -230,6 +230,30 @@ def test_recoger_reintentado_no_duplica_gasto_ni_avance(nube, tmp_path):
     assert nube.gasto()["mes"] == pytest.approx(gasto)
     assert _etapa(nube)["hechas"]["N"] == "1"
     assert _mensajes_en_cola(nube) == 1       # consolidar se encoló una sola vez
+
+
+def test_reparto_parejo_por_registros():
+    # Antes: 20,050 registros → 20,000 + 50 (Bedrock rechaza el de 50). Ahora: 10,025 + 10,025.
+    cortes = capa2.repartir([1000] * 20050, max_reg=20000, min_reg=100, max_bytes=capa2.TOPE_BYTES_TROZO)
+    assert [b - a for a, b in cortes] == [10025, 10025]
+
+
+def test_reparto_parejo_por_tamano():
+    # Registros con imágenes (~120 KB): el tope que manda es el de tamaño, no el de registros.
+    tamanos = [120_000] * 15_100
+    cortes = capa2.repartir(tamanos, max_reg=20000, min_reg=100, max_bytes=capa2.TOPE_BYTES_TROZO)
+    piezas = [b - a for a, b in cortes]
+    assert max(piezas) - min(piezas) <= 1 and min(piezas) >= 100
+    assert all(sum(tamanos[a:b]) <= capa2.TOPE_BYTES_TROZO for a, b in cortes)
+    assert cortes[0][0] == 0 and cortes[-1][1] == len(tamanos)
+
+
+def test_reparto_con_registros_desiguales_agrega_un_trozo():
+    tamanos = [10] * 300 + [300] * 300           # los pesados quedan juntos al final
+    cortes = capa2.repartir(tamanos, max_reg=1000, min_reg=100, max_bytes=60_000)
+    # Por tamaño total bastarían 2 trozos, pero el segundo se pasaría (90,000): se usan 3 de 200.
+    assert [b - a for a, b in cortes] == [200, 200, 200]
+    assert all(sum(tamanos[a:b]) <= 60_000 for a, b in cortes)
 
 
 def test_nombre_de_trabajo():

@@ -21,6 +21,7 @@ import base64
 import gzip
 import hashlib
 import json
+import math
 import re
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -289,6 +290,36 @@ def _mapas(nube: Nube, m: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
     return mapa
 
 
+TOPE_BYTES_TROZO = 900 * 2**20  # Bedrock acepta hasta 1 GB por archivo de entrada
+
+
+def repartir(tamanos: List[int], max_reg: int, min_reg: int, max_bytes: int) -> List[Tuple[int, int]]:
+    """Corta la lista de registros (por su tamaño en bytes) en el menor número de trozos parejos
+    (mismo número de registros, ±1) tal que ninguno pase de `max_reg` registros ni de `max_bytes`.
+    Devuelve [(inicio, fin)]. Con el reparto parejo ningún trozo queda por debajo de `min_reg`
+    mientras el total alcance (por eso «cortar hasta llenar» no sirve)."""
+    total = len(tamanos)
+    if not total:
+        return []
+    acum = [0]
+    for t in tamanos:
+        acum.append(acum[-1] + t)
+    n = max(math.ceil(total / max_reg), math.ceil(acum[-1] / max_bytes), 1)
+    while True:
+        base, sobra = divmod(total, n)
+        cortes, inicio = [], 0
+        for i in range(n):
+            fin = inicio + base + (1 if i < sobra else 0)
+            cortes.append((inicio, fin))
+            inicio = fin
+        if all(acum[b] - acum[a] <= max_bytes for a, b in cortes) or base <= max(1, min_reg):
+            if base < min_reg and n > 1:
+                print(f"aviso: registros muy pesados; trozos de {base} registros (mínimo de Bedrock {min_reg})",
+                      flush=True)
+            return cortes
+        n += 1  # algún trozo se pasó de tamaño (registros con muchas imágenes): uno más
+
+
 def _sin_repetidos(lineas, vistos: set):
     """Cada documento se manda a la IA una sola vez aunque aparezca en dos grupos (copia exacta)."""
     for linea in lineas:
@@ -332,25 +363,29 @@ def enviar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, Any]
     if not lotes:
         return _bajo_demanda(nube, m, tarea, entradas, dir_tarea, total)
 
-    # Juntar registros en trozos (máx. registros y ~900 MB por archivo).
-    trozos: List[Path] = []
-    actual, n_act, bytes_act = None, 0, 0
+    # Juntar todos los registros (sin repetidos) en un archivo y medirlos.
+    todo = dir_tarea / "todo.jsonl"
+    tamanos: List[int] = []
     rids: set = set()
-    for key in entradas:
-        local = nube.bajar(key, dir_tarea / "in" / Path(key).name)
-        with local.open("rb") as f:
-            for linea in _sin_repetidos((x for x in f if x.strip()), rids):
-                if actual is None or n_act >= nube.cfg.bedrock_max or bytes_act + len(linea) > 900 * 2**20:
-                    if actual:
-                        actual.close()
-                    trozos.append(dir_tarea / f"trozo_{len(trozos):03d}.jsonl")
-                    actual, n_act, bytes_act = trozos[-1].open("wb"), 0, 0
-                actual.write(linea if linea.endswith(b"\n") else linea + b"\n")
-                n_act += 1
-                bytes_act += len(linea)
-        local.unlink()
-    if actual:
-        actual.close()
+    with todo.open("wb") as out:
+        for key in entradas:
+            local = nube.bajar(key, dir_tarea / "in" / Path(key).name)
+            with local.open("rb") as f:
+                for linea in _sin_repetidos((x for x in f if x.strip()), rids):
+                    linea = linea if linea.endswith(b"\n") else linea + b"\n"
+                    out.write(linea)
+                    tamanos.append(len(linea))
+            local.unlink()
+    # Repartirlos en trozos parejos que respeten los dos topes de Bedrock (registros y tamaño):
+    # cortar «hasta llenar» dejaba un último trozo chico, y Bedrock rechaza los de menos del mínimo.
+    trozos: List[Path] = []
+    with todo.open("rb") as f:
+        for i, (a, b) in enumerate(repartir(tamanos, nube.cfg.bedrock_max, nube.cfg.bedrock_min, TOPE_BYTES_TROZO)):
+            trozos.append(dir_tarea / f"trozo_{i:03d}.jsonl")
+            with trozos[-1].open("wb") as t:
+                for _ in range(b - a):
+                    t.write(f.readline())
+    todo.unlink()
 
     nombres, ya_enviados = [], 0
     tarea_consolidar = _tarea_consolidar(m, tarea)
