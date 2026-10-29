@@ -33,6 +33,11 @@ def campo(op: Dict[str, Any], nombre: str) -> str:
     return ""
 
 
+def _sin_pdf(nombre: str) -> str:
+    n = Path(str(nombre)).name
+    return n[:-4] if n.lower().endswith(".pdf") else n
+
+
 def _jsonl(p: Path) -> List[Dict[str, Any]]:
     if not p.exists():
         return []
@@ -46,13 +51,14 @@ class Referencias:
         self.universo = _jsonl(trabajo / "universe.jsonl")
         self.ops = {o.get("operacion_id"): o for o in self.universo}
         self._por_nombre: Dict[str, Dict[str, Any]] = {}
+        # El Motor guarda el nombre sin «.pdf» («prov - ROL - folio - uuid8»); se indexa sin extensión.
         for a in self.plan:
             for n in (a.get("nombre_archivo"), a.get("nombre")):
                 if n:
-                    self._por_nombre[Path(n).name] = a
+                    self._por_nombre[_sin_pdf(n)] = a
 
     def artefacto(self, nombre_pdf: str) -> Optional[Dict[str, Any]]:
-        return self._por_nombre.get(Path(nombre_pdf).name)
+        return self._por_nombre.get(_sin_pdf(nombre_pdf))
 
     def operacion(self, nombre_pdf: str) -> Dict[str, Any]:
         a = self.artefacto(nombre_pdf) or {}

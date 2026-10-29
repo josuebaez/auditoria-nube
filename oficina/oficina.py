@@ -206,15 +206,13 @@ def cmd_encolar(of: Oficina, a: argparse.Namespace) -> Dict[str, Any]:
                 nombres += pendientes
         if not nombres:
             return {"encoladas": 0, "nota": "no hay archivos que auditar (ningún cambio respecto a la versión previa)"}
-        # Agrupar por proveedor para que una tarea no mezcle demasiados y sea reanudable.
-        por_prov: Dict[str, List[str]] = collections.defaultdict(list)
-        for n in sorted(nombres):
-            por_prov[m["archivos"][n].get("proveedor", "")].append(n)
-        grupo = a.grupo or int(of.cfg.get("tam_grupo_capa1" if a.capa == "1" else "tam_grupo_capa2", 40))
-        grupos: List[List[str]] = []
-        for lista in por_prov.values():
-            for i in range(0, len(lista), grupo):
-                grupos.append(lista[i:i + grupo])
+        if a.capa == "1":
+            # El Motor cruza los documentos de un folio entre sí (falta el ENTREGABLE, montos entre
+            # documentos…): si cambió uno, se revisa el folio completo. No cuesta: no usa IA.
+            tocados = {_clave_folio(n) for n in nombres}
+            nombres = [n for n in m["archivos"] if _clave_folio(n) in tocados]
+        grupos = _agrupar(m, nombres, a.grupo or int(of.cfg.get("tam_grupo_capa1" if a.capa == "1"
+                                                                  else "tam_grupo_capa2", 40)))
         tipo = "capa1" if a.capa == "1" else "capa2_preparar"
         sello = f"{int(time.time())}-{uuid.uuid4().hex[:4]}"  # único aunque se encole dos veces en el mismo segundo
         intento = _nuevo_intento(of, cli["bucket"], a.lote, a.version) if a.capa == "2" else None
@@ -240,6 +238,32 @@ def cmd_encolar(of: Oficina, a: argparse.Namespace) -> Dict[str, Any]:
     return {"encoladas": len(tareas), "capa": a.capa, "perfil": perfil_ref, "pdfs": sum(len(t.get("archivos", [])) for t in tareas),
             "pendientes_version_previa": len(pendientes) if a.capa == "2" else None, "intento": intento,
             "primera": tareas[0]["task_id"] if tareas else None}
+
+
+def _clave_folio(nombre: str) -> str:
+    """«prov - ROL - folio - uuid8.pdf» → «carpeta|folio|uuid8»: todos los documentos de un folio."""
+    partes = Path(nombre).stem.split(" - ")
+    if len(partes) < 4:
+        return nombre
+    return f"{Path(nombre).parent.as_posix()}|{partes[-2]}|{partes[-1]}"
+
+
+def _agrupar(m: Dict[str, Any], nombres: List[str], tope: int) -> List[List[str]]:
+    """Tareas por proveedor, de hasta `tope` documentos, sin partir un folio entre dos tareas."""
+    por_prov: Dict[str, Dict[str, List[str]]] = collections.defaultdict(lambda: collections.defaultdict(list))
+    for n in sorted(set(nombres)):
+        por_prov[m["archivos"][n].get("proveedor", "")][_clave_folio(n)].append(n)
+    grupos: List[List[str]] = []
+    for folios in por_prov.values():
+        actual: List[str] = []
+        for docs in folios.values():
+            if actual and len(actual) + len(docs) > tope:
+                grupos.append(actual)
+                actual = []
+            actual += docs
+        if actual:
+            grupos.append(actual)
+    return grupos
 
 
 def _nuevo_intento(of: Oficina, bucket: str, lote: str, version: str) -> str:
