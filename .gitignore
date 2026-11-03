@@ -18,3 +18,5 @@ infra/estado/.terraform/
 infra/estado/*.tfstate*
 infra/estado/.terraform.lock.hcl
 infra/imagen.auto.tfvars
+infra/backend.hcl
+infra/*.plan
