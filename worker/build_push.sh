@@ -11,6 +11,11 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 ORIGEN="${1:?Indica el zip o la carpeta del Motor}"
+# En Windows (Git Bash) «python3» suele ser el acceso directo de la Microsoft Store: se usa «py -3»
+# y se quitan los fines de línea de Windows de lo que imprime.
+python3() {
+  if command python3 -c "" >/dev/null 2>&1; then command python3 "$@"; else py -3 "$@"; fi | tr -d '\r'
+}
 REPO="$(cd ../infra && terraform output -raw ecr_repositorio)"
 REGION="$(cd ../infra && terraform output -json config_oficina | python3 -c 'import json,sys;print(json.load(sys.stdin)["region"])')"
 
