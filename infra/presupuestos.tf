@@ -60,7 +60,7 @@ resource "aws_budgets_budget" "cliente" {
 
   cost_filter {
     name   = "TagKeyValue"
-    values = ["user:Cliente$${each.key}"]
+    values = [format("user:Cliente$%s", each.key)] # formato de Budgets: user:<etiqueta>$<valor>
   }
 
   notification {
