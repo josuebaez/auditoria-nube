@@ -38,6 +38,22 @@ def _demo() -> dict:
     return d
 
 
+def _recargable(con_ce: bool):
+    """Recolector que se vuelve a armar si cambian infra.json u oficina.yaml (p. ej. tras un
+    terraform apply o un alta): límites y empresas nuevas sin reiniciar el panel."""
+    from comun import Oficina
+    archivos = [AQUI / "infra.json", AQUI / "oficina.yaml"]
+    estado = {"firma": None, "rec": None}
+
+    def obtener() -> dict:
+        firma = tuple(p.stat().st_mtime if p.exists() else 0 for p in archivos)
+        if firma != estado["firma"]:
+            estado["rec"], estado["firma"] = MON.Recolector(Oficina(), con_ce), firma
+        return estado["rec"].todo()
+
+    return obtener
+
+
 class Datos:
     """Una consulta a AWS cada `cada` segundos como mucho, aunque haya varias pestañas abiertas."""
 
@@ -92,8 +108,7 @@ def main() -> None:
     if a.demo:
         obtener = _demo
     else:
-        from comun import Oficina
-        obtener = MON.Recolector(Oficina(), a.ce).todo
+        obtener = _recargable(a.ce)
     srv = ThreadingHTTPServer(("127.0.0.1", a.puerto), servidor(Datos(obtener, max(10, a.intervalo - 5)), a.intervalo))
     url = f"http://localhost:{a.puerto}"
     print(f"Panel en {url}  (Ctrl+C para cerrar)", flush=True)
