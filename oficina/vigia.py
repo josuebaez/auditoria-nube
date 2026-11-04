@@ -256,7 +256,10 @@ def main() -> None:
     try:
         estado = json.loads(ruta_estado.read_text(encoding="utf-8")) if ruta_estado.exists() else {}
         if not a.simular:
-            OF.cmd_resultados(of, _ns())  # baja los Excel y resultados que hayan llegado
+            try:
+                OF.cmd_resultados(of, _ns())  # baja los Excel y resultados que hayan llegado
+            except PermissionError as e:  # un Excel abierto no debe detener la auditoría de lo demás
+                log(f"no se pudo bajar un resultado (¿Excel abierto?): {e.filename or e}; se reintenta en la siguiente pasada")
         for cliente, c in (vcfg.get("clientes") or {}).items():
             carpeta = raiz / c["carpeta"]
             if not carpeta.is_dir():

@@ -300,7 +300,13 @@ def _bajar_prefijo(of: Oficina, bucket: str, claves: List[str], destino: Path) -
         if not isinstance(k, str) or not k.startswith("resultados/"):
             continue
         p = destino / Path(k).name
-        of.c("s3").download_file(bucket, k, str(p))
+        try:
+            of.c("s3").download_file(bucket, k, str(p))
+        except PermissionError:
+            # Excel abierto: Windows no deja reemplazarlo. El aviso vuelve a la cola y se reintenta.
+            print(f"No pude guardar {p.name}: está abierto (¿en Excel?). Ciérralo; se vuelve a intentar.",
+                  file=sys.stderr)
+            raise
         out.append(str(p))
     return out
 
