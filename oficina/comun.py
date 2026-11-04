@@ -28,8 +28,8 @@ class Oficina:
         if not infra.exists():
             sys.exit(f"Falta {infra}. Generarlo con:\n  cd infra && terraform output -json config_oficina > "
                      f"{infra}")
-        self.infra: Dict[str, Any] = json.loads(infra.read_text(encoding="utf-8"))
-        self.cfg: Dict[str, Any] = yaml.safe_load(config.read_text(encoding="utf-8")) if config.exists() else {}
+        self.infra: Dict[str, Any] = json.loads(infra.read_text(encoding="utf-8-sig"))  # «Out-File -Encoding utf8» de PowerShell 5 agrega BOM
+        self.cfg: Dict[str, Any] = yaml.safe_load(config.read_text(encoding="utf-8-sig")) if config.exists() else {}
         perfil = self.cfg.get("perfil_aws") or os.environ.get("AWS_PROFILE")
         self.sesion = boto3.Session(profile_name=perfil, region_name=self.infra["region"])
         self._clientes: Dict[str, Any] = {}
