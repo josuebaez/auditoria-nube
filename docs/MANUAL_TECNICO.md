@@ -410,6 +410,13 @@ python oficina/vigia.py --simular   # qué haría, sin subir nada
 python oficina/vigia.py             # una pasada
 ```
 
+Cuando un lote termina, los Excel se copian a Drive en
+`<raiz>/_RESULTADOS/<cliente>/<lote>/<VERSIÓN>/` (con `VIGIA_PENDIENTES.txt`).
+Windows avisa en la esquina de la pantalla cuando el vigía empieza a auditar,
+cuando un Excel está listo y si un lote falla. `monitor.py` tiene la sección
+**Vigía de Drive**: qué encontró en cada periodo, en qué etapa va y cuándo fue
+su última pasada (en rojo si lleva más de una hora sin correr).
+
 Programarlo cada 30 minutos en el Programador de tareas de Windows (acción:
 `py`, argumentos: `vigia.py`, iniciar en: la carpeta `oficina`). Su bitácora
 queda en `oficina/vigia.log`. En Drive para escritorio conviene usar el modo

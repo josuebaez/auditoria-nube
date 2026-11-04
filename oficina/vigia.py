@@ -31,6 +31,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import time
 import unicodedata
@@ -140,6 +141,46 @@ def _etapa_hecha(of: Oficina, cliente: str, lote: str, version: str, etapa: str)
     return bool(its) and valor(its[0], "total", 0) > 0 and valor(its[0], "hechas", 0) >= valor(its[0], "total", 0)
 
 
+# Aviso de Windows (esquina inferior derecha), sin instalar nada: la API de notificaciones de
+# Windows desde PowerShell. Los textos van por variables de entorno para no escaparlos.
+_TOAST = r"""
+[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null
+$x = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02)
+$t = $x.GetElementsByTagName('text')
+$t.Item(0).AppendChild($x.CreateTextNode($env:VIGIA_TITULO)) > $null
+$t.Item(1).AppendChild($x.CreateTextNode($env:VIGIA_TEXTO)) > $null
+$app = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'
+[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($app).Show([Windows.UI.Notifications.ToastNotification]::new($x))
+"""
+
+
+def avisar(titulo: str, texto: str) -> None:
+    if os.name != "nt":
+        return
+    try:
+        subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", _TOAST], timeout=20,
+                       env={**os.environ, "VIGIA_TITULO": titulo, "VIGIA_TEXTO": texto},
+                       capture_output=True, check=False)
+    except Exception:  # noqa: BLE001  un aviso que no sale no detiene la auditoría
+        pass
+
+
+def _a_drive(of: Oficina, cliente: str, carpeta_cliente: Path, lote: str, version: str) -> Path:
+    """Copia los Excel del lote a <raiz>/_RESULTADOS/<cliente>/<lote>/<VERSION>/ en Drive (el equipo
+    los ve sin entrar a esta PC), junto con la lista de pendientes del vigía."""
+    destino = carpeta_cliente.parent / "_RESULTADOS" / carpeta_cliente.name / lote / version.upper()
+    destino.mkdir(parents=True, exist_ok=True)
+    bucket, s3 = of.cliente(cliente)["bucket"], of.c("s3")
+    r = s3.list_objects_v2(Bucket=bucket, Prefix=f"resultados/{lote}/{version}/consolidado/")
+    for o in r.get("Contents", []):
+        if o["Key"].endswith(".xlsx"):
+            s3.download_file(bucket, o["Key"], str(destino / Path(o["Key"]).name))
+    pend = of.ruta("carpeta_resultados", "./resultados") / cliente / lote / "VIGIA_PENDIENTES.txt"
+    if pend.exists():
+        shutil.copy2(pend, destino / pend.name)
+    return destino
+
+
 def _informe(of: Oficina, cliente: str, lote: str, sel: Dict[str, Any]) -> None:
     d = of.ruta("carpeta_resultados", "./resultados") / cliente / lote
     d.mkdir(parents=True, exist_ok=True)
@@ -156,6 +197,11 @@ def atender_lote(of: Oficina, cliente: str, carpeta_cliente: Path, periodo: Path
     lote = nombre_lote(periodo.name)
     cli = of.cliente(cliente)
     version = st.get("version")
+    log_general = log
+
+    def log(msg: str) -> None:  # además de la bitácora, lo último queda en el estado (lo muestra monitor.py)
+        st["ultima"] = {"msg": msg, "hora": dt.datetime.now().isoformat(timespec="seconds")}
+        log_general(msg)
 
     # 1) Una versión en curso: avanzarla (no se abre otra hasta que tenga su Excel).
     if st.get("fase") == "capa1":
@@ -176,7 +222,14 @@ def atender_lote(of: Oficina, cliente: str, carpeta_cliente: Path, periodo: Path
             log(f"{lote}/{version}: segunda revisión / Excel en curso")
             return
         st["fase"] = "listo"
-        log(f"{lote}/{version}: Excel listo")
+        donde = ""
+        if not simular:
+            try:
+                donde = f" → {_a_drive(of, cliente, carpeta_cliente, lote, version)}"
+            except Exception as e:  # noqa: BLE001  el Excel sigue en la carpeta de resultados de la PC
+                donde = f" (no se pudo copiar a Drive: {e})"
+            avisar(f"Auditoría lista: {lote} {version.upper()}", f"{carpeta_cliente.name}. Excel en Drive: _RESULTADOS")
+        log(f"{lote}/{version}: Excel listo{donde}")
 
     # 2) Sin versión en curso: ¿hay algo nuevo que valga la pena mandar?
     gob = _gobernanza(carpeta_cliente, periodo)
@@ -194,6 +247,8 @@ def atender_lote(of: Oficina, cliente: str, carpeta_cliente: Path, periodo: Path
     subidos = st.get("subidos", {})
     nuevos = [p for p in sel["listos"]
               if subidos.get(p.relative_to(periodo).as_posix()) != st["vistos"][p.relative_to(periodo).as_posix()]["mtime"]]
+    st["conteo"] = {"listos": len(sel["listos"]), "nuevos": len(nuevos), "esperando": len(sel["esperando"]),
+                    "sin_factura": len(sel["sin_factura"]), "periodo": periodo.name}
     if not nuevos:
         log(f"{lote}: sin cambios ({len(sel['listos'])} listos, {len(sel['esperando'])} en espera, "
             f"{len(sel['sin_factura'])} sin factura)")
@@ -219,6 +274,7 @@ def atender_lote(of: Oficina, cliente: str, carpeta_cliente: Path, periodo: Path
     log(f"{lote}/{siguiente}: subidos {r['subidos']} PDF ({r['archivos']} en la versión, {n_plan} en el plan)")
     r = OF.cmd_encolar(of, _ns(cliente=cliente, lote=lote, version=siguiente, capa="1", perfil=perfil))
     log(f"{lote}/{siguiente}: primera revisión encolada ({r.get('pdfs', 0)} PDF)")
+    avisar(f"Auditando {lote} {siguiente.upper()}", f"{carpeta_cliente.name}: {len(nuevos)} PDF nuevos o cambiados")
     # Sin tareas (p. ej. se volvió a guardar un PDF sin cambiar su contenido): pasa directo a la IA.
     st.update(version=siguiente, fase="capa1", tareas_capa1=r.get("encoladas", 0),
               subidos={p.relative_to(periodo).as_posix(): st["vistos"][p.relative_to(periodo).as_posix()]["mtime"]
@@ -271,6 +327,9 @@ def main() -> None:
                     atender_lote(of, cliente, carpeta, periodo, st, cfg, a.simular, log, c.get("perfil"))
                 except Exception as e:  # noqa: BLE001  un lote con problema no detiene a los demás
                     log(f"{cliente}/{periodo.name}: ERROR {type(e).__name__}: {e}")
+                    st["ultima"] = {"msg": f"ERROR {type(e).__name__}: {e}", "hora": dt.datetime.now().isoformat(timespec="seconds")}
+                    if not a.simular:
+                        avisar(f"Vigía: error en {periodo.name}", f"{type(e).__name__}: {str(e)[:120]}")
                 if not a.simular:  # después de cada lote: si algo falla luego, no se repite lo ya hecho
                     ruta_estado.write_text(json.dumps(estado, ensure_ascii=False, indent=1), encoding="utf-8")
     finally:

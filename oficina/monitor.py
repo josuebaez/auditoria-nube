@@ -14,6 +14,8 @@ Qué muestra:
     tiempo encendida, trabajos, CPU, USD/hora y USD acumulado estimado).
   · Lotes en curso: avance de cada etapa (capa 1, capa 2, consolidación).
   · Lotes de Claude en Bedrock: estado de cada trabajo por lotes.
+  · Vigía de Drive: qué encontró en cada periodo (listos, en espera, sin factura),
+    en qué etapa va cada lote y lo último que hizo; si no corre hace más de una hora, avisa.
   · Alertas: alarmas activas, tareas fallidas, trabajos que fallaron en 24 h.
 """
 from __future__ import annotations
@@ -57,7 +59,8 @@ class Recolector:
     def todo(self) -> Dict[str, Any]:
         d: Dict[str, Any] = {"hora": AHORA().isoformat(timespec="seconds"), "errores": []}
         for nombre, fn in (("clientes", self.clientes), ("maquinas", self.maquinas), ("lotes", self.lotes),
-                           ("bedrock", self.bedrock), ("alarmas", self.alarmas), ("fallos", self.fallos_batch)):
+                           ("bedrock", self.bedrock), ("alarmas", self.alarmas), ("fallos", self.fallos_batch),
+                           ("vigia", self.vigia)):
             try:
                 d[nombre] = fn()
             except Exception as e:  # noqa: BLE001 - el tablero nunca se cae por un panel
@@ -222,6 +225,26 @@ class Recolector:
                  .isoformat(timespec="minutes")}
                 for j in r.get("jobSummaryList", []) if j.get("createdAt", 0) >= desde][:10]
 
+    def vigia(self) -> Dict[str, Any]:
+        """Estado local del vigía de Drive (vigia_estado.json y la hora de su última pasada)."""
+        ruta = self.of.ruta("vigia_estado", str(Path(__file__).resolve().parent / "vigia_estado.json"))
+        if not (self.of.cfg.get("vigia") and ruta.exists()):
+            return {}
+        estado = json.loads(ruta.read_text(encoding="utf-8"))
+        bitacora = ruta.with_name("vigia.log")
+        ultima = dt.datetime.fromtimestamp(bitacora.stat().st_mtime).astimezone() if bitacora.exists() else None
+        lotes = []
+        for cliente, ls in estado.items():
+            for lote, st in ls.items():
+                c = st.get("conteo") or {}
+                lotes.append({"cliente": cliente, "lote": lote, "version": st.get("version") or "—",
+                              "fase": st.get("fase") or "—", "listos": c.get("listos"), "nuevos": c.get("nuevos"),
+                              "esperando": c.get("esperando"), "sin_factura": c.get("sin_factura"),
+                              "ultima": (st.get("ultima") or {}).get("msg", ""),
+                              "hora": (st.get("ultima") or {}).get("hora", "")})
+        return {"ultima_pasada": ultima.isoformat(timespec="seconds") if ultima else None,
+                "raiz": str(self.of.cfg["vigia"].get("raiz", "")), "lotes": lotes}
+
     def facturado(self) -> Dict[str, Any]:
         if CACHE.exists():
             c = json.loads(CACHE.read_text())
@@ -328,6 +351,30 @@ def vista(d: Dict[str, Any], intervalo: int) -> Group:
         be.add_row(x["cliente"], x["trabajo"], f"[{color}]{x['bedrock']}[/] ({x['estado']})", f"{x['registros']:,}",
                    _usd(x.get("costo_estimado")), (x.get("creado") or "")[5:16].replace("T", " "))
 
+    vg = None
+    v = d.get("vigia") or {}
+    if v:
+        ult = dt.datetime.fromisoformat(v["ultima_pasada"]) if v.get("ultima_pasada") else None
+        hace = (AHORA() - ult).total_seconds() / 60 if ult else None
+        estado_v = ("[red]sin pasadas registradas[/]" if hace is None else
+                    f"[{'green' if hace < 60 else 'red'}]última pasada hace {hace:.0f} min[/]")
+        vg = Table(box=box.SIMPLE, expand=True, title=f"Vigía de Drive · {v['raiz']} · {estado_v}", title_style="bold")
+        for c, j in (("Cliente", "left"), ("Lote", "left"), ("Versión", "left"), ("Etapa", "left"),
+                     ("Listos", "right"), ("Nuevos", "right"), ("En espera", "right"), ("Sin factura", "right"),
+                     ("Lo último", "left"), ("Hora", "left")):
+            vg.add_column(c, justify=j)
+        fases = {"capa1": "[cyan]1ª revisión[/]", "capa2": "[cyan]IA / Excel[/]", "listo": "[green]Excel listo[/]"}
+        for x in v.get("lotes", []):
+            sf = x["sin_factura"]
+            vg.add_row(x["cliente"], x["lote"], x["version"], fases.get(x["fase"], x["fase"]),
+                       str(x["listos"] if x["listos"] is not None else "—"),
+                       f"[yellow]{x['nuevos']}[/]" if x["nuevos"] else "0", str(x["esperando"] or 0),
+                       f"[red]{sf}[/]" if sf else "0",
+                       ("[red]" if "ERROR" in x["ultima"] else "") + x["ultima"][:70] + ("[/]" if "ERROR" in x["ultima"] else ""),
+                       x["hora"][5:16].replace("T", " "))
+        if not v.get("lotes"):
+            vg.add_row("[dim]aún no hay periodos en la carpeta de Drive[/]", *[""] * 9)
+
     avisos: List[str] = [f"[red]● {a['nombre']}[/]: {a['descripcion']} (desde {a['desde'][11:16]} UTC)"
                          for a in d.get("alarmas", [])]
     avisos += [f"[red]● {c['cliente']}: {c['fallidas']} tarea(s) en fallidas[/] → oficina.py fallidas --cliente {c['cliente']}"
@@ -335,10 +382,14 @@ def vista(d: Dict[str, Any], intervalo: int) -> Group:
     avisos += [f"[red]● Corte de gasto {c['cliente']}[/]: {c['motivo_corte']}" for c in d.get("clientes", []) if c["corte"]]
     avisos += [f"[yellow]● Trabajo fallido {f['trabajo']}[/]: {f['motivo'][:90]} ({f['cuando'][11:16]})"
                for f in d.get("fallos", [])]
+    avisos += [f"[red]● Vigía {x['cliente']}/{x['lote']}[/]: {x['ultima'][:110]}"
+               for x in v.get("lotes", []) if "ERROR" in x["ultima"]]
+    avisos += [f"[yellow]● Vigía {x['cliente']}/{x['lote']}[/]: {x['sin_factura']} PDF sin factura en la Gobernanza "
+               f"(ver VIGIA_PENDIENTES.txt)" for x in v.get("lotes", []) if x["sin_factura"]]
     avisos += [f"[dim]· no se pudo leer {e}[/]" for e in d.get("errores", [])]
     al = Panel("\n".join(avisos) or "[green]Sin alertas[/]", title="Alertas", border_style="red" if avisos else "green")
 
-    partes = [titulo, t, m, lo, be, al]
+    partes = [titulo, t, m, lo, be] + ([vg] if vg is not None else []) + [al]
     if d.get("facturado"):
         f = d["facturado"]
         txt = " · ".join(f"{k}: USD {v:,.2f}" for k, v in sorted(f["por_servicio"].items(), key=lambda x: -x[1])[:6])
