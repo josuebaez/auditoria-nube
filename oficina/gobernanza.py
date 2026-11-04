@@ -22,17 +22,19 @@ HOJA = "RELACIÓN FACTURAS"
 
 # Encabezados aceptados por campo (la Gobernanza ha cambiado de columnas entre periodos).
 COLUMNAS = {
-    "emisor": ("proveedor (emisor)", "proveedor", "emisor"),
+    "emisor": ("proveedor (emisor)", "empresa (emisor)", "proveedor", "emisor"),
     "tipo": ("tipo",),
     "serie": ("serie",),
     "folio": ("folio",),
     "uuid": ("uuid",),
     "fecha": ("fecha", "fecha timbrado"),
-    "receptor": ("cliente final (receptor)", "receptor"),
+    "receptor": ("cliente final (receptor)", "cliente (receptor)", "receptor"),
     "receptor_rfc": ("rfc receptor", "rfc cliente final"),
-    "concepto": ("concepto",),
+    "concepto": ("concepto", "descripción", "descripcion"),
+    "cantidad": ("cantidad",),
+    "unidad": ("unidad",),
     "subtotal": ("subtotal",),
-    "iva": ("iva", "iva trasladado"),
+    "iva": ("iva", "iva trasladado", "iva (trasladado)"),
     "total": ("total",),
     "estatus": ("estatus sat", "estatus"),
 }
@@ -194,6 +196,8 @@ def armar_datos(pdfs: Iterable[Path], facturas: List[Dict[str, Any]], datos: Pat
                      "proveedor_id": pid, "proveedor": f["emisor"], "cliente": f["receptor"],
                      "nombre_archivo": p.stem, "nombre": p.stem, "factura": {"folio": folio, "uuid": f["uuid"]}})
         cantidad, unidad, desc = _concepto(f["concepto"])
+        if f.get("cantidad") not in (None, ""):  # Gobernanza con Cantidad / Unidad / Descripción por separado
+            cantidad, unidad = str(f["cantidad"]).removesuffix(".0"), str(f.get("unidad") or "")
         unidad = "" if unidad.lower() in ("servicio", "servicios", "actividad", "act", "e48") else unidad
         uni[oid] = {"operacion_id": oid, "folio": folio, "serie": f["serie"], "uuid": f["uuid"],
                     "concepto": desc, "partidas": [{"descripcion": desc, "cantidad": cantidad, "unidad": unidad}],
