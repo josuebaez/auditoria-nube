@@ -151,7 +151,8 @@ def _informe(of: Oficina, cliente: str, lote: str, sel: Dict[str, Any]) -> None:
 
 
 def atender_lote(of: Oficina, cliente: str, carpeta_cliente: Path, periodo: Path, st: Dict[str, Any],
-                 cfg: Dict[str, Any], simular: bool, log) -> None:
+                 cfg: Dict[str, Any], simular: bool, log, perfil: Optional[str] = None) -> None:
+    """Avanza un lote un paso. `perfil`: catálogo del cliente en el vigía (p. ej. general-con-capturas)."""
     lote = nombre_lote(periodo.name)
     cli = of.cliente(cliente)
     version = st.get("version")
@@ -164,9 +165,9 @@ def atender_lote(of: Oficina, cliente: str, carpeta_cliente: Path, periodo: Path
         if simular:
             log(f"{lote}/{version}: encolaría la segunda revisión (IA)")
             return
-        r = OF.cmd_encolar(of, _ns(cliente=cliente, lote=lote, version=version, capa="2"))
+        r = OF.cmd_encolar(of, _ns(cliente=cliente, lote=lote, version=version, capa="2", perfil=perfil))
         if not r.get("encoladas"):  # nada que mandar a la IA: el Excel sale directo de consolidar
-            OF.cmd_encolar(of, _ns(cliente=cliente, lote=lote, version=version, capa="consolidar"))
+            OF.cmd_encolar(of, _ns(cliente=cliente, lote=lote, version=version, capa="consolidar", perfil=perfil))
         log(f"{lote}/{version}: primera revisión lista → segunda revisión encolada ({r.get('pdfs', 0)} PDF)")
         st["fase"] = "capa2"
         return
@@ -216,7 +217,7 @@ def atender_lote(of: Oficina, cliente: str, carpeta_cliente: Path, periodo: Path
     r = OF.cmd_subir(of, _ns(cliente=cliente, lote=lote, version=siguiente, pdfs=str(trabajo / "pdfs"),
                              periodo=lote, datos=str(trabajo / "datos"), version_previa=version))
     log(f"{lote}/{siguiente}: subidos {r['subidos']} PDF ({r['archivos']} en la versión, {n_plan} en el plan)")
-    r = OF.cmd_encolar(of, _ns(cliente=cliente, lote=lote, version=siguiente, capa="1"))
+    r = OF.cmd_encolar(of, _ns(cliente=cliente, lote=lote, version=siguiente, capa="1", perfil=perfil))
     log(f"{lote}/{siguiente}: primera revisión encolada ({r.get('pdfs', 0)} PDF)")
     # Sin tareas (p. ej. se volvió a guardar un PDF sin cambiar su contenido): pasa directo a la IA.
     st.update(version=siguiente, fase="capa1", tareas_capa1=r.get("encoladas", 0),
@@ -264,7 +265,7 @@ def main() -> None:
             for periodo in sorted(d for d in carpeta.iterdir() if d.is_dir()):
                 st = estado.setdefault(cliente, {}).setdefault(nombre_lote(periodo.name), {})
                 try:
-                    atender_lote(of, cliente, carpeta, periodo, st, cfg, a.simular, log)
+                    atender_lote(of, cliente, carpeta, periodo, st, cfg, a.simular, log, c.get("perfil"))
                 except Exception as e:  # noqa: BLE001  un lote con problema no detiene a los demás
                     log(f"{cliente}/{periodo.name}: ERROR {type(e).__name__}: {e}")
                 if not a.simular:  # después de cada lote: si algo falla luego, no se repite lo ya hecho

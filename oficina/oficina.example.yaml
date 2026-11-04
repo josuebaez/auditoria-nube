@@ -53,4 +53,4 @@ vigia:
   estabilidad_minutos: 10 # no toca un PDF que cambió hace menos de esto (Drive sincronizando)
   espera_folio_horas: 24  # un folio sin ENTREGABLE espera esto antes de mandarse igual
   clientes:
-    ases: {carpeta: "ASES MATERIAL"}
+    ases: {carpeta: "ASES MATERIAL"}   # perfil: general-con-capturas  (opcional: catálogo para el vigía)
