@@ -82,22 +82,22 @@ def _liberar_corte(cliente):
 
 
 def _trabajadores_activos(cliente):
+    # Batch acepta un solo filtro y, con filtros, ignora jobStatus: se pide cada estado activo
+    # (sin filtro) y el cliente se reconoce por el nombre.
     n = 0
-    token = None
     prefijo = f"aud-{cliente}-"
-    corte = int((_hoy() - dt.timedelta(days=2)).timestamp() * 1000)
-    while True:
-        kw = {"jobQueue": JOB_QUEUE, "filters": [
-            {"name": "JOB_NAME", "values": [prefijo + "*"]},
-            {"name": "AFTER_CREATED_AT", "values": [str(corte)]},
-        ]}
-        if token:
-            kw["nextToken"] = token
-        r = batch.list_jobs(**kw)
-        n += sum(1 for j in r.get("jobSummaryList", []) if j.get("status") in ACTIVOS)
-        token = r.get("nextToken")
-        if not token:
-            return n
+    for estado in ACTIVOS:
+        token = None
+        while True:
+            kw = {"jobQueue": JOB_QUEUE, "jobStatus": estado}
+            if token:
+                kw["nextToken"] = token
+            r = batch.list_jobs(**kw)
+            n += sum(1 for j in r.get("jobSummaryList", []) if j.get("jobName", "").startswith(prefijo))
+            token = r.get("nextToken")
+            if not token:
+                break
+    return n
 
 
 def _despachar(cliente, cfg):
