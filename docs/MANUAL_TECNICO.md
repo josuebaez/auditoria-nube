@@ -411,7 +411,8 @@ python oficina/vigia.py             # una pasada
 ```
 
 Cuando un lote termina, los Excel se copian a Drive en
-`<raiz>/_RESULTADOS/<cliente>/<lote>/<VERSIÓN>/` (con `VIGIA_PENDIENTES.txt`).
+`<carpeta del cliente>/_RESULTADOS/<lote>/<VERSIÓN>/` (con `VIGIA_PENDIENTES.txt`). Las
+carpetas que empiezan con «_» no se toman como periodos.
 Windows avisa en la esquina de la pantalla cuando el vigía empieza a auditar,
 cuando un Excel está listo y si un lote falla. `monitor.py` tiene la sección
 **Vigía de Drive**: qué encontró en cada periodo, en qué etapa va y cuándo fue

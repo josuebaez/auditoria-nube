@@ -172,9 +172,9 @@ def avisar(titulo: str, texto: str) -> None:
 
 
 def _a_drive(of: Oficina, cliente: str, carpeta_cliente: Path, lote: str, version: str) -> Path:
-    """Copia los Excel del lote a <raiz>/_RESULTADOS/<cliente>/<lote>/<VERSION>/ en Drive (el equipo
+    """Copia los Excel del lote a <carpeta del cliente>/_RESULTADOS/<lote>/<VERSION>/ en Drive (el equipo
     los ve sin entrar a esta PC), junto con la lista de pendientes del vigía."""
-    destino = carpeta_cliente.parent / "_RESULTADOS" / carpeta_cliente.name / lote / version.upper()
+    destino = carpeta_cliente / "_RESULTADOS" / lote / version.upper()
     destino.mkdir(parents=True, exist_ok=True)
     bucket, s3 = of.cliente(cliente)["bucket"], of.c("s3")
     r = s3.list_objects_v2(Bucket=bucket, Prefix=f"resultados/{lote}/{version}/consolidado/")
@@ -234,7 +234,7 @@ def atender_lote(of: Oficina, cliente: str, carpeta_cliente: Path, periodo: Path
                 donde = f" → {_a_drive(of, cliente, carpeta_cliente, lote, version)}"
             except Exception as e:  # noqa: BLE001  el Excel sigue en la carpeta de resultados de la PC
                 donde = f" (no se pudo copiar a Drive: {e})"
-            avisar(f"Auditoría lista: {lote} {version.upper()}", f"{carpeta_cliente.name}. Excel en Drive: _RESULTADOS")
+            avisar(f"Auditoría lista: {lote} {version.upper()}", f"{carpeta_cliente.name}. Excel en Drive: {carpeta_cliente.name}/_RESULTADOS/{lote}")
         log(f"{lote}/{version}: Excel listo{donde}")
 
     # 2) Sin versión en curso: ¿hay algo nuevo que valga la pena mandar?
@@ -327,7 +327,8 @@ def main() -> None:
             if not carpeta.is_dir():
                 log(f"{cliente}: no existe {carpeta}")
                 continue
-            for periodo in sorted(d for d in carpeta.iterdir() if d.is_dir()):
+            # Las carpetas que empiezan con «_» o «.» no son periodos (p. ej. _RESULTADOS).
+            for periodo in sorted(d for d in carpeta.iterdir() if d.is_dir() and not d.name.startswith(("_", "."))):
                 st = estado.setdefault(cliente, {}).setdefault(nombre_lote(periodo.name), {})
                 try:
                     atender_lote(of, cliente, carpeta, periodo, st, cfg, a.simular, log, c.get("perfil"))
