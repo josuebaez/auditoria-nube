@@ -640,8 +640,9 @@ def recoger(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, Any
     for key in salidas:
         nube.copiar(key, f"{pref_c2}/respuestas/{job}/{Path(key).name}")
     nube.escribir_json(f"{pref_c2}/respuestas/mapa.json", mapa)
-    if errores:
-        nube.escribir_json(f"{pref_c2}/errores/{job}.json", errores)
+    # Siempre se escribe (aunque quede vacío): si se vuelven a procesar las respuestas guardadas y ya
+    # no hay errores, no debe quedar el archivo de la vez anterior.
+    nube.escribir_json(f"{pref_c2}/errores/{job}.json", errores)
 
     usd = costo_usd(nube.cfg.precios, tok_in, tok_out, tok_cache, lotes)
     # En un reintento el gasto ya está sumado: tampoco se repite la métrica (la usa la alarma de gasto diario).
