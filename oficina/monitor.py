@@ -235,6 +235,8 @@ class Recolector:
         ultima = dt.datetime.fromtimestamp(bitacora.stat().st_mtime).astimezone() if bitacora.exists() else None
         lotes = []
         for cliente, ls in estado.items():
+            if cliente.startswith("_"):  # p. ej. _sin_alta
+                continue
             for lote, st in ls.items():
                 c = st.get("conteo") or {}
                 lotes.append({"cliente": cliente, "lote": lote, "version": st.get("version") or "—",
@@ -243,7 +245,8 @@ class Recolector:
                               "ultima": (st.get("ultima") or {}).get("msg", ""),
                               "hora": (st.get("ultima") or {}).get("hora", "")})
         return {"ultima_pasada": ultima.isoformat(timespec="seconds") if ultima else None,
-                "raiz": str(self.of.cfg["vigia"].get("raiz", "")), "lotes": lotes}
+                "raiz": str(self.of.cfg["vigia"].get("raiz", "")), "lotes": lotes,
+                "sin_alta": sorted(estado.get("_sin_alta", {}))}
 
     def facturado(self) -> Dict[str, Any]:
         if CACHE.exists():
@@ -386,6 +389,8 @@ def vista(d: Dict[str, Any], intervalo: int) -> Group:
                for x in v.get("lotes", []) if "ERROR" in x["ultima"]]
     avisos += [f"[yellow]● Vigía {x['cliente']}/{x['lote']}[/]: {x['sin_factura']} PDF sin factura en la Gobernanza "
                f"(ver VIGIA_PENDIENTES.txt)" for x in v.get("lotes", []) if x["sin_factura"]]
+    avisos += [f"[yellow]● Carpeta «{n}» en Drive sin dar de alta[/]: sus documentos no se auditan"
+               for n in v.get("sin_alta", [])]
     avisos += [f"[dim]· no se pudo leer {e}[/]" for e in d.get("errores", [])]
     al = Panel("\n".join(avisos) or "[green]Sin alertas[/]", title="Alertas", border_style="red" if avisos else "green")
 

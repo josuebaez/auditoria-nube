@@ -339,6 +339,20 @@ def main() -> None:
                         avisar(f"Vigía: error en {periodo.name}", f"{type(e).__name__}: {str(e)[:120]}")
                 if not a.simular:  # después de cada lote: si algo falla luego, no se repite lo ya hecho
                     ruta_estado.write_text(json.dumps(estado, ensure_ascii=False, indent=1), encoding="utf-8")
+        # Carpetas de empresas que no están dadas de alta: no se auditan (necesitan su espacio y sus
+        # límites en AWS), pero se avisa una vez para que no se queden olvidadas.
+        conocidas = {c["carpeta"] for c in (vcfg.get("clientes") or {}).values()}
+        nuevas = sorted(d.name for d in raiz.iterdir()
+                        if d.is_dir() and not d.name.startswith(("_", ".")) and d.name not in conocidas)
+        previas = estado.get("_sin_alta", {})
+        estado["_sin_alta"] = {n: previas.get(n, dt.datetime.now().isoformat(timespec="seconds")) for n in nuevas}
+        for n in nuevas:
+            if n not in previas:
+                log(f"carpeta «{n}» sin dar de alta: no se audita hasta agregar la empresa (terraform.tfvars y oficina.yaml)")
+                if not a.simular:
+                    avisar(f"Empresa sin dar de alta: {n}", "Sus documentos no se auditarán hasta darla de alta.")
+        if not a.simular:
+            ruta_estado.write_text(json.dumps(estado, ensure_ascii=False, indent=1), encoding="utf-8")
     finally:
         candado.unlink(missing_ok=True)
 
