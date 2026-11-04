@@ -462,7 +462,8 @@ gratuita de AWS. Casi todo el costo variable es la IA.
 
 | Herramienta | Uso |
 |---|---|
-| `python oficina/monitor.py` | Tablero en vivo: clientes, máquinas, lotes, trabajos de IA y alertas. |
+| `python oficina/panel.py` | **Panel en el navegador** (http://localhost:8765, solo esta PC): gasto contra límites, costo por documento, avance de cada periodo del vigía de Drive, alertas, etapas y máquinas. Se actualiza cada 30 s; `--demo` para verlo sin AWS. |
+| `python oficina/monitor.py` | Tablero en vivo en la terminal: clientes, máquinas, lotes, trabajos de IA, vigía y alertas. |
 | `python oficina/monitor.py --demo` | Tablero con datos de ejemplo, sin conectarse a AWS. |
 | `python oficina/oficina.py costos` | Gasto de la IA por cliente. Con `--cost-explorer`, lo facturado por AWS (cuesta 1 centavo de dólar por consulta). |
 | Correos de alerta | Ver la tabla de alarmas en la sección 3. |

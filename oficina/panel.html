@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Auditoría en la nube</title>
+<style>
+  :root {
+    color-scheme: light;
+    --surface-0: #f4f3f0;
+    --surface-1: #fcfcfb;
+    --surface-2: #f0efec;
+    --border: #e1e0da;
+    --text-primary: #0b0b0b;
+    --text-secondary: #52514e;
+    --text-muted: #7a7974;
+    --accent: #2a78d6;
+    --accent-soft: #cde2fb;
+    --good: #0ca30c;
+    --warning: #fab219;
+    --serious: #ec835a;
+    --critical: #d03b3b;
+    --good-text: #006300;
+    --critical-text: #b42727;
+    --warning-text: #8a5a00;
+    --track: #e7e6e1;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      color-scheme: dark;
+      --surface-0: #121211;
+      --surface-1: #1a1a19;
+      --surface-2: #232321;
+      --border: #33332f;
+      --text-primary: #f0efec;
+      --text-secondary: #c3c2b7;
+      --text-muted: #8f8e86;
+      --accent: #3987e5;
+      --accent-soft: #184f95;
+      --good-text: #5fd35f;
+      --critical-text: #f08a8a;
+      --warning-text: #fab219;
+      --track: #33332f;
+    }
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --surface-0: #121211; --surface-1: #1a1a19; --surface-2: #232321; --border: #33332f;
+    --text-primary: #f0efec; --text-secondary: #c3c2b7; --text-muted: #8f8e86;
+    --accent: #3987e5; --accent-soft: #184f95; --good-text: #5fd35f; --critical-text: #f08a8a;
+    --warning-text: #fab219; --track: #33332f;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--surface-0); color: var(--text-primary);
+         font: 15px/1.45 "Segoe UI", system-ui, -apple-system, sans-serif; }
+  .contenedor { max-width: 1180px; margin: 0 auto; padding: 20px 16px 48px; }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin-bottom: 20px; }
+  header h1 { font-size: 22px; margin: 0; font-weight: 650; letter-spacing: -0.01em; }
+  .sub { color: var(--text-secondary); font-size: 13px; }
+  .espacio { flex: 1; }
+  .boton { background: var(--surface-1); color: var(--text-secondary); border: 1px solid var(--border);
+           border-radius: 8px; padding: 6px 12px; font: inherit; font-size: 13px; cursor: pointer; }
+  .boton:hover { color: var(--text-primary); }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-secondary);
+       font-weight: 600; margin: 28px 0 10px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .tarjeta { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
+  .rejilla { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); }
+  .kpi .etq { font-size: 13px; color: var(--text-secondary); }
+  .kpi .valor { font-size: 32px; font-weight: 650; letter-spacing: -0.02em; margin: 2px 0 6px;
+                font-variant-numeric: tabular-nums; }
+  .kpi .valor small { font-size: 15px; font-weight: 500; color: var(--text-muted); }
+  .kpi .nota { font-size: 12.5px; color: var(--text-muted); }
+  .medidor { height: 8px; background: var(--track); border-radius: 4px; overflow: hidden; margin: 8px 0 6px; }
+  .medidor > i { display: block; height: 100%; border-radius: 4px; background: var(--accent); }
+  .estado { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600;
+            text-transform: none; letter-spacing: 0; padding: 2px 10px 2px 8px; border-radius: 999px;
+            border: 1px solid var(--border); background: var(--surface-1); color: var(--text-secondary); }
+  .estado .punto { width: 8px; height: 8px; border-radius: 50%; }
+  .ok .punto { background: var(--good); } .ok { color: var(--good-text); }
+  .aviso .punto { background: var(--warning); } .aviso { color: var(--warning-text); }
+  .mal .punto { background: var(--critical); } .mal { color: var(--critical-text); }
+  /* Vigía: una tarjeta por periodo con su avance */
+  .lotes { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); }
+  .lote h3 { margin: 0; font-size: 17px; display: flex; align-items: center; gap: 8px; }
+  .chip { font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 6px;
+          background: var(--surface-2); color: var(--text-secondary); }
+  .pasos { display: grid; grid-template-columns: repeat(4, 1fr); margin: 16px 0 14px; position: relative; }
+  .paso { text-align: center; font-size: 12px; color: var(--text-muted); position: relative; padding-top: 30px; }
+  .paso::before { content: ""; position: absolute; top: 11px; left: -50%; width: 100%; height: 3px;
+                  background: var(--track); }
+  .paso:first-child::before { display: none; }
+  .paso .bola { position: absolute; top: 0; left: 50%; transform: translateX(-50%); width: 24px; height: 24px;
+                border-radius: 50%; background: var(--surface-1); border: 3px solid var(--track); z-index: 1;
+                display: grid; place-items: center; font-size: 12px; font-weight: 700; color: var(--surface-1); }
+  .paso.hecho { color: var(--text-secondary); }
+  .paso.hecho::before, .paso.actual::before { background: var(--accent); }
+  .paso.hecho .bola { background: var(--accent); border-color: var(--accent); }
+  .paso.actual { color: var(--text-primary); font-weight: 650; }
+  .paso.actual .bola { border-color: var(--accent); box-shadow: 0 0 0 5px var(--accent-soft); }
+  .paso.actual .bola::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--accent);
+                              animation: latido 1.4s ease-in-out infinite; }
+  @keyframes latido { 50% { opacity: .25; } }
+  @media (prefers-reduced-motion: reduce) { .paso.actual .bola::after { animation: none; } }
+  .conteos { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+  .conteo { flex: 1 1 70px; background: var(--surface-2); border-radius: 8px; padding: 6px 10px; }
+  .conteo b { display: block; font-size: 20px; font-variant-numeric: tabular-nums; }
+  .conteo span { font-size: 12px; color: var(--text-secondary); }
+  .conteo.alerta b { color: var(--critical-text); }
+  .conteo.pend b { color: var(--accent); }
+  .ultima { font-size: 13px; color: var(--text-secondary); border-top: 1px solid var(--border); padding-top: 8px; }
+  .ultima.error { color: var(--critical-text); }
+  /* Listas */
+  table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  th { text-align: left; font-weight: 600; color: var(--text-secondary); font-size: 12px; padding: 6px 8px;
+       border-bottom: 1px solid var(--border); }
+  td { padding: 8px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+  tr:last-child td { border-bottom: none; }
+  .num { text-align: right; font-variant-numeric: tabular-nums; }
+  .barra { width: 100%; min-width: 120px; height: 8px; background: var(--track); border-radius: 4px; overflow: hidden; }
+  .barra > i { display: block; height: 100%; background: var(--accent); border-radius: 4px; }
+  .vacio { color: var(--text-muted); font-size: 13.5px; padding: 6px 0; }
+  .alertas { list-style: none; margin: 0; padding: 0; }
+  .alertas li { display: flex; gap: 10px; align-items: flex-start; padding: 8px 0; border-bottom: 1px solid var(--border); font-size: 13.5px; }
+  .alertas li:last-child { border-bottom: none; }
+  .icono { flex: none; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center;
+           font-size: 12px; font-weight: 800; color: #fff; }
+  .icono.mal { background: var(--critical); } .icono.aviso { background: var(--warning); color: #1a1a19; }
+  .icono.ok { background: var(--good); }
+  .tabla-scroll { overflow-x: auto; }
+  .error-carga { background: var(--surface-1); border: 1px solid var(--critical); color: var(--critical-text);
+                 border-radius: 10px; padding: 10px 14px; margin-bottom: 14px; display: none; }
+</style>
+</head>
+<body>
+<div class="contenedor">
+  <header>
+    <div>
+      <h1>Auditoría en la nube</h1>
+      <div class="sub" id="hora">Cargando…</div>
+    </div>
+    <div class="espacio"></div>
+    <span class="estado" id="estado-general"><span class="punto"></span><span>—</span></span>
+    <button class="boton" id="tema" type="button">Tema</button>
+    <button class="boton" id="recargar" type="button">Actualizar</button>
+  </header>
+  <div class="error-carga" id="error"></div>
+
+  <div id="clientes"></div>
+
+  <h2>Vigía de Drive <span class="estado" id="vigia-estado"><span class="punto"></span><span>—</span></span>
+      <span class="sub" id="vigia-raiz" style="text-transform:none;letter-spacing:0;font-weight:400"></span></h2>
+  <div class="lotes" id="vigia"></div>
+
+  <h2>Alertas</h2>
+  <div class="tarjeta"><ul class="alertas" id="alertas"></ul></div>
+
+  <h2>Etapas en AWS <span class="sub" style="text-transform:none;letter-spacing:0;font-weight:400">en curso y de las últimas 12 h</span></h2>
+  <div class="tarjeta tabla-scroll"><table id="etapas"></table></div>
+
+  <h2>Máquinas encendidas</h2>
+  <div class="tarjeta tabla-scroll"><table id="maquinas"></table></div>
+</div>
+
+<script>
+const INTERVALO = __INTERVALO__;
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const usd = (x, d = 2) => (x == null ? "—" : "$" + Number(x).toLocaleString("es-MX", {minimumFractionDigits: d, maximumFractionDigits: d}));
+const hora = (iso) => { if (!iso) return ""; const t = new Date(iso); return isNaN(t) ? "" : t.toLocaleString("es-MX", {day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit"}); };
+const minutosDesde = (iso) => (iso ? (Date.now() - new Date(iso)) / 60000 : null);
+
+function estadoChip(el, clase, texto) {
+  el.className = "estado " + clase;
+  el.querySelector("span:last-child").textContent = texto;
+}
+
+// Medidor contra un límite: azul en uso normal; el estado (con texto) solo al acercarse al tope.
+function medidor(valor, limite) {
+  const pct = limite ? Math.min(100, (valor / limite) * 100) : 0;
+  const color = pct >= 90 ? "var(--critical)" : pct >= 70 ? "var(--warning)" : "var(--accent)";
+  const nota = pct >= 90 ? `<span class="mal">● ${pct.toFixed(0)} % del límite</span>`
+             : pct >= 70 ? `<span class="aviso">● ${pct.toFixed(0)} % del límite</span>`
+             : `${pct.toFixed(0)} % del límite de ${usd(limite, 0)}`;
+  return `<div class="medidor" title="${pct.toFixed(1)} % de ${usd(limite, 0)}"><i style="width:${pct}%;background:${color}"></i></div><div class="nota">${nota}</div>`;
+}
+
+function pintarClientes(d) {
+  const maq = d.maquinas || [];
+  const usdHora = maq.reduce((a, m) => a + (m.usd_hora || 0), 0);
+  $("clientes").innerHTML = (d.clientes || []).map((c) => `
+    <h2>${esc(c.nombre)} <span class="chip">${esc(c.cliente)}</span>
+      ${c.corte ? `<span class="estado mal"><span class="punto"></span><span>Corte de gasto activo</span></span>` : ""}</h2>
+    <div class="rejilla">
+      <div class="tarjeta kpi"><div class="etq">Gasto de IA hoy</div>
+        <div class="valor">${usd(c.hoy_usd)}</div>${medidor(c.hoy_usd || 0, c.limite_diario)}</div>
+      <div class="tarjeta kpi"><div class="etq">Gasto de IA en el mes</div>
+        <div class="valor">${usd(c.mes_usd)}</div>${medidor(c.mes_usd || 0, c.limite_mensual)}</div>
+      <div class="tarjeta kpi"><div class="etq">Costo por documento</div>
+        <div class="valor">${usd(c.usd_por_pdf, 3)} <small>USD</small></div>
+        <div class="nota">${(c.pdfs_mes || 0).toLocaleString("es-MX")} PDF revisados por la IA este mes</div></div>
+      <div class="tarjeta kpi"><div class="etq">Tareas</div>
+        <div class="valor">${(c.en_cola || 0) + (c.en_proceso || 0)} <small>en cola o en proceso</small></div>
+        <div class="nota">${c.fallidas ? `<span class="mal">● ${c.fallidas} fallida(s)</span> · ` : ""}${maq.length} máquina(s) encendida(s) · ${usd(usdHora, 3)}/h</div></div>
+    </div>`).join("") || `<div class="vacio">Sin clientes configurados.</div>`;
+}
+
+const PASOS = ["Documentos en Drive", "1ª revisión · Motor", "2ª revisión · IA", "Excel listo"];
+function pasoActual(x) {
+  if (x.fase === "listo") return x.nuevos ? 0 : 4;          // listo; si llegó algo nuevo vuelve a empezar
+  if (x.fase === "capa1") return 1;
+  if (x.fase === "capa2") return 2;
+  return 0;
+}
+
+function pintarVigia(d) {
+  const v = d.vigia || {};
+  const hace = minutosDesde(v.ultima_pasada);
+  if (!v.raiz) {
+    estadoChip($("vigia-estado"), "", "no configurado");
+    $("vigia").innerHTML = `<div class="vacio">El vigía no está configurado en oficina.yaml.</div>`;
+    return;
+  }
+  estadoChip($("vigia-estado"), hace == null ? "mal" : hace < 60 ? "ok" : "mal",
+    hace == null ? "sin pasadas registradas" : hace < 60 ? `activo · última revisión hace ${Math.round(hace)} min`
+                                                         : `detenido · última revisión hace ${Math.round(hace / 60)} h`);
+  $("vigia-raiz").textContent = v.raiz;
+  const lotes = v.lotes || [];
+  $("vigia").innerHTML = lotes.map((x) => {
+    const p = pasoActual(x);
+    const pasos = PASOS.map((t, i) => `<div class="paso ${i < p || p === 4 ? "hecho" : i === p ? "actual" : ""}">
+        <span class="bola">${i < p || p === 4 ? "✓" : ""}</span>${t}</div>`).join("");
+    const err = (x.ultima || "").includes("ERROR");
+    return `<div class="tarjeta lote">
+      <h3>${esc(x.lote)} <span class="chip">${esc((x.version || "—").toUpperCase())}</span>
+        <span class="sub" style="font-weight:400;font-size:13px">${esc(x.cliente)}</span></h3>
+      <div class="pasos">${pasos}</div>
+      <div class="conteos">
+        <div class="conteo"><b>${x.listos ?? "—"}</b><span>listos</span></div>
+        <div class="conteo ${x.nuevos ? "pend" : ""}"><b>${x.nuevos ?? 0}</b><span>por auditar</span></div>
+        <div class="conteo"><b>${x.esperando ?? 0}</b><span>en espera</span></div>
+        <div class="conteo ${x.sin_factura ? "alerta" : ""}"><b>${x.sin_factura ?? 0}</b><span>sin factura</span></div>
+      </div>
+      <div class="ultima ${err ? "error" : ""}">${esc(x.ultima || "—")}${x.hora ? ` · <span class="sub">${hora(x.hora)}</span>` : ""}</div>
+    </div>`;
+  }).join("") || `<div class="vacio">Aún no hay periodos en la carpeta de Drive.</div>`;
+}
+
+function pintarAlertas(d) {
+  const items = [];
+  (d.alarmas || []).forEach((a) => items.push(["mal", "!", `<b>${esc(a.nombre)}</b>: ${esc(a.descripcion)}`, a.desde]));
+  (d.clientes || []).forEach((c) => {
+    if (c.fallidas) items.push(["mal", "!", `${esc(c.cliente)}: ${c.fallidas} tarea(s) fallida(s) — revisar con <code>oficina.py fallidas</code>`]);
+    if (c.corte) items.push(["mal", "!", `Corte de gasto en ${esc(c.cliente)}: ${esc(c.motivo_corte)}`]);
+  });
+  ((d.vigia || {}).lotes || []).forEach((x) => {
+    if ((x.ultima || "").includes("ERROR")) items.push(["mal", "!", `Vigía ${esc(x.lote)}: ${esc(x.ultima)}`, x.hora]);
+    if (x.sin_factura) items.push(["aviso", "!", `Vigía ${esc(x.lote)}: ${x.sin_factura} PDF sin factura en la Gobernanza (ver VIGIA_PENDIENTES.txt)`]);
+  });
+  (d.fallos || []).forEach((f) => items.push(["aviso", "!", `Trabajo fallido ${esc(f.trabajo)}: ${esc(f.motivo)}`, f.cuando]));
+  (d.errores || []).forEach((e) => items.push(["aviso", "?", `No se pudo leer ${esc(e)}`]));
+  $("alertas").innerHTML = items.length
+    ? items.map(([c, i, t, h]) => `<li><span class="icono ${c}">${i}</span><span>${t}${h ? ` <span class="sub">· ${hora(h)}</span>` : ""}</span></li>`).join("")
+    : `<li><span class="icono ok">✓</span><span>Sin alertas</span></li>`;
+  return items.some((x) => x[0] === "mal") ? "mal" : items.length ? "aviso" : "ok";
+}
+
+const NOMBRE_ETAPA = {capa1: "1ª revisión (Motor)", capa2_preparar: "Preparar IA", capa2_recoger: "Respuestas de la IA", consolidar: "Excel"};
+function pintarEtapas(d) {
+  // Lo que sigue en curso, más lo terminado en las últimas 12 h (lo viejo no aporta).
+  const ls = (d.lotes || []).filter((x) => x.hechas < x.total || (minutosDesde(x.actualizado) ?? 0) < 720);
+  $("etapas").innerHTML = ls.length ? `<tr><th>Lote</th><th>Versión</th><th>Etapa</th><th style="width:35%">Avance</th><th class="num">Hechas</th><th>Actualizado</th></tr>` +
+    ls.map((x) => { const pct = x.total ? (x.hechas / x.total) * 100 : 0;
+      return `<tr><td>${esc(x.lote)}</td><td>${esc(x.version)}</td><td>${esc(NOMBRE_ETAPA[x.etapa] || x.etapa)}</td>
+        <td><div class="barra" title="${x.hechas} de ${x.total}"><i style="width:${pct}%"></i></div></td>
+        <td class="num">${x.hechas}/${x.total}</td><td class="sub">${hora(x.actualizado)}</td></tr>`; }).join("")
+    : `<tr><td class="vacio">Nada en proceso en las últimas 12 horas.</td></tr>`;
+}
+
+function pintarMaquinas(d) {
+  const ms = d.maquinas || [];
+  $("maquinas").innerHTML = ms.length ? `<tr><th>Máquina</th><th>Tipo</th><th>Compra</th><th class="num">Encendida</th><th class="num">CPU</th><th class="num">USD/h</th><th class="num">USD acumulado</th></tr>` +
+    ms.map((m) => `<tr><td>${esc(m.id)}</td><td>${esc(m.tipo)}</td><td>${m.spot ? "Spot" : "Bajo demanda"}</td>
+      <td class="num">${Math.floor(m.horas)} h ${String(Math.round((m.horas % 1) * 60)).padStart(2, "0")} min</td>
+      <td class="num">${m.cpu == null ? "—" : Math.round(m.cpu) + " %"}</td><td class="num">${usd(m.usd_hora, 3)}</td>
+      <td class="num">${usd(m.usd_acumulado)}</td></tr>`).join("")
+    : `<tr><td class="vacio">Sin máquinas encendidas: no hay costo de cómputo en este momento.</td></tr>`;
+}
+
+let proxima = INTERVALO;
+async function cargar() {
+  try {
+    const r = await fetch("/datos", {cache: "no-store"});
+    const d = await r.json();
+    if (!r.ok || d.error) throw new Error(d.error || r.statusText);
+    $("error").style.display = "none";
+    pintarClientes(d); pintarVigia(d); pintarEtapas(d); pintarMaquinas(d);
+    const g = pintarAlertas(d);
+    estadoChip($("estado-general"), g, g === "ok" ? "Todo en orden" : g === "aviso" ? "Revisar avisos" : "Requiere atención");
+    $("hora").textContent = `Actualizado ${hora(d.hora)}${d.demo ? " · DATOS DE EJEMPLO" : ""}`;
+  } catch (e) {
+    $("error").style.display = "block";
+    $("error").textContent = "No se pudieron leer los datos: " + e.message + ". ¿Sigue abierto panel.py?";
+  }
+  proxima = INTERVALO;
+}
+setInterval(() => { proxima -= 1; if (proxima <= 0) cargar(); }, 1000);
+$("recargar").onclick = cargar;
+try { const t = localStorage.getItem("tema"); if (t) document.documentElement.dataset.theme = t; } catch (e) {}
+$("tema").onclick = () => {
+  const oscuro = document.documentElement.dataset.theme
+    ? document.documentElement.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+  document.documentElement.dataset.theme = oscuro ? "light" : "dark";
+  try { localStorage.setItem("tema", document.documentElement.dataset.theme); } catch (e) {}
+};
+cargar();
+</script>
+</body>
+</html>
