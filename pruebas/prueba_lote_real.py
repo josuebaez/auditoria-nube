@@ -15,14 +15,10 @@
 Deja los Excel y la bitácora en pruebas/salida_real/.
 """
 import argparse
-import hashlib
 import json
 import os
-import re
 import shutil
 import sys
-import unicodedata
-from collections import Counter
 from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parents[1]
@@ -32,78 +28,9 @@ os.environ.update(AWS_DEFAULT_REGION="us-east-1", AWS_ACCESS_KEY_ID="x", AWS_SEC
 import boto3  # noqa: E402
 from moto import mock_aws  # noqa: E402
 
+import gobernanza as GOB  # noqa: E402
+
 SAL = RAIZ / "pruebas" / "salida_real"
-
-
-def _llave(texto: str) -> str:
-    t = unicodedata.normalize("NFKD", str(texto)).encode("ascii", "ignore").decode().upper()
-    return re.sub(r"[^A-Z0-9 ]", " ", t).split(",")[0].strip()
-
-
-def _prov_coincide(carpeta: str, emisor: str) -> bool:
-    a, b = _llave(carpeta), _llave(emisor)
-    return b.startswith(a) or a.startswith(" ".join(b.split()[:2]))
-
-
-def _num(x):
-    try:
-        return f"{float(x):.2f}"
-    except (TypeError, ValueError):
-        return ""
-
-
-def leer_gobernanza(ruta: Path):
-    from openpyxl import load_workbook
-    ws = load_workbook(ruta, read_only=True, data_only=True)["RELACIÓN FACTURAS"]
-    filas = []
-    for r in ws.iter_rows(min_row=2, values_only=True):
-        if len(r) > 14 and r[7] and len(str(r[7])) > 30 and r[3] == "Ingreso":
-            filas.append(dict(mes=r[1], emisor=r[2], serie=r[4], folio=str(r[5]).replace(".0", ""),
-                              fecha=str(r[6])[:10], uuid=str(r[7]).upper(), receptor_rfc=r[8], receptor=r[9],
-                              concepto=r[10], subtotal=r[12], iva=r[13], total=r[14], estatus=r[16]))
-    return filas
-
-
-def armar_datos(pdfs: Path, gob: Path, datos: Path, periodo: str):
-    facturas = leer_gobernanza(gob)
-    plan, uni, sin = [], {}, []
-    for p in sorted(pdfs.rglob("*.pdf")):
-        partes = p.stem.split(" - ")
-        if len(partes) != 4:
-            sin.append(p.name)
-            continue
-        _, rol, folio, _u8 = partes
-        cand = [f for f in facturas if f["folio"] == folio and _prov_coincide(p.parent.name, f["emisor"])]
-        if len(cand) != 1:
-            sin.append(p.name)
-            continue
-        f = cand[0]
-        oid = f["uuid"].lower()
-        if _u8 not in {hashlib.md5(x.encode()).hexdigest()[:8] for x in (oid, f["uuid"])}:
-            print(f"  aviso: el sufijo de «{p.name}» no es el md5 del UUID de su factura")
-        pid = re.sub(r"[^a-z0-9]+", "-", _llave(p.parent.name).lower()).strip("-")
-        plan.append({"operacion_id": oid, "artefacto_id": f"{oid}:{rol}", "rol": rol.upper() if rol == "ENTREGABLE" else rol,
-                     "proveedor_id": pid, "proveedor": f["emisor"], "cliente": f["receptor"],
-                     "nombre_archivo": p.stem, "nombre": p.stem, "factura": {"folio": folio, "uuid": f["uuid"]}})
-        desc = re.sub(r"^[•\s]*", "", str(f["concepto"] or ""))
-        m = re.match(r"(\d+(?:\.\d+)?)\s+(\w+)\s+—\s+(.*)", desc, re.S)
-        cantidad, unidad, desc = (m.group(1), m.group(2), m.group(3)) if m else ("1", "", desc)
-        unidad = "" if unidad.lower() in ("servicio", "servicios", "actividad", "act", "e48") else unidad
-        uni[oid] = {"operacion_id": oid, "folio": folio, "serie": f["serie"], "uuid": f["uuid"],
-                    "concepto": desc, "partidas": [{"descripcion": desc, "cantidad": cantidad, "unidad": unidad}],
-                    "subtotal": _num(f["subtotal"]), "iva": _num(f["iva"]), "total": _num(f["total"]),
-                    "tasa_iva": "0.16", "tipo_comprobante": "I", "fecha": f["fecha"],
-                    "proveedor": f["emisor"], "emisor_nombre": f["emisor"], "proveedor_id": pid,
-                    "cliente": f["receptor"], "receptor_nombre": f["receptor"], "cliente_rfc": f["receptor_rfc"],
-                    "receptor_rfc": f["receptor_rfc"], "cancelado": str(f["estatus"]).lower().startswith("cancel")}
-    t = datos / "meses" / periodo / "trabajo"
-    t.mkdir(parents=True, exist_ok=True)
-    (datos / "config").mkdir(parents=True, exist_ok=True)
-    (datos / "config" / "parametros.yaml").write_text("{}\n")
-    (t / "plan.jsonl").write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in plan), encoding="utf-8")
-    (t / "universe.jsonl").write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in uni.values()),
-                                      encoding="utf-8")
-    return len(plan), len(uni), sin
 
 
 RESPUESTA = {"content": [{"type": "text", "text": json.dumps(
@@ -160,7 +87,7 @@ def main(a):
     subprocess.run([sys.executable, str(RAIZ / "worker" / "parche_motor.py"), str(motor)], check=True)
 
     periodo = "2026-08"
-    n_plan, n_ops, sin = armar_datos(pdfs, Path(a.gobernanza), tmp / "datos", periodo)
+    n_plan, n_ops, sin = GOB.armar_datos(pdfs.rglob("*.pdf"), GOB.leer_gobernanza(Path(a.gobernanza)), tmp / "datos", periodo)
     print(f"plan: {n_plan} PDF ligados a {n_ops} facturas · sin ligar: {len(sin)} {sin[:5]}")
 
     s3, sqs, ddb = boto3.client("s3"), boto3.client("sqs"), boto3.client("dynamodb")

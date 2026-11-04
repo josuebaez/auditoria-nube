@@ -1,0 +1,264 @@
+#!/usr/bin/env python3
+"""Vigía de Drive: audita solo los PDF que se van subiendo a una carpeta sincronizada.
+
+    python vigia.py              # una pasada (programarla cada 30 min en el Programador de tareas)
+    python vigia.py --simular    # dice qué haría, sin subir ni encolar nada (no cuesta)
+
+Estructura que espera dentro de `vigia.raiz` (Google Drive para escritorio):
+
+    <raiz>/<carpeta del cliente>/GOBERNANZA_*.xlsx           (o dentro de cada periodo)
+    <raiz>/<carpeta del cliente>/<PERIODO>/<PROVEEDOR>/*.pdf  (PERIODO: AGOSTO, SEPTIEMBRE_Q1…)
+
+Cada periodo es un lote; cada vez que hay documentos nuevos o cambiados sube la versión siguiente
+(v01, v02…), corre la primera revisión (Motor) y después la segunda (IA) y el Excel. Solo se
+audita lo que cambió (lo demás se arrastra de la versión previa).
+
+Antes de mandar un documento comprueba que:
+- ya no esté cambiando (Drive puede ir a medio sincronizar): `estabilidad_minutos`;
+- su folio tenga ENTREGABLE (si no, espera hasta `espera_folio_horas` y lo manda igual: el Motor
+  lo marcará como folio sin ENTREGABLE);
+- tenga factura en la Gobernanza. Los que no la tienen no se mandan y quedan en
+  <carpeta_resultados>/<cliente>/<lote>/VIGIA_PENDIENTES.txt.
+
+Para gastar poco, junta documentos: lanza una versión cuando hay `min_pdfs` nuevos (con 100 o más
+la IA cobra la mitad) o cuando el más antiguo lleva `max_espera_horas` esperando.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import os
+import re
+import shutil
+import sys
+import time
+import unicodedata
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from comun import Oficina, consola_utf8, valor
+import gobernanza as GOB
+import oficina as OF
+
+AQUI = Path(__file__).resolve().parent
+DEFECTOS = {"estabilidad_minutos": 10, "espera_folio_horas": 24, "min_pdfs": 100, "max_espera_horas": 12}
+
+
+def _ns(**k):
+    base = {"json": True, "datos": None, "motor": None, "sin_assets": False, "motor_lote": None,
+            "archivos": "auto", "grupo": None, "bloques": None, "con_modelo": False,
+            "esperar": False, "minutos": 0, "fuente": None, "perfil": None}
+    base.update(k)
+    return argparse.Namespace(**base)
+
+
+def nombre_lote(carpeta: str) -> str:
+    t = unicodedata.normalize("NFKD", carpeta).encode("ascii", "ignore").decode().upper()
+    return re.sub(r"[^A-Z0-9]+", "_", t).strip("_")
+
+
+def _ahora() -> float:
+    return time.time()
+
+
+def _gobernanza(carpeta_cliente: Path, carpeta_periodo: Path) -> Optional[Path]:
+    """La del periodo si hay; si no, la más reciente del cliente."""
+    for d in (carpeta_periodo, carpeta_cliente):
+        xs = sorted((p for p in d.glob("*.xlsx") if p.name.upper().startswith("GOBERNANZA")
+                     and not p.name.startswith("~$")), key=lambda p: p.stat().st_mtime)
+        if xs:
+            return xs[-1]
+    return None
+
+
+def seleccionar(periodo: Path, facturas: List[Dict[str, Any]], vistos: Dict[str, Dict[str, Any]],
+                cfg: Dict[str, Any], ahora: float) -> Dict[str, Any]:
+    """Qué PDF del periodo están listos para auditarse. `vistos` (rel → {mtime, desde}) se actualiza:
+    `desde` es cuándo el vigía vio por primera vez esa versión del archivo."""
+    listos, esperando, sin_factura = [], [], []
+    por_folio: Dict[str, List[Path]] = {}
+    actuales = set()
+    for p in sorted(periodo.rglob("*.pdf")):
+        if p.name.startswith(("~", ".")) or p.parent == periodo:
+            continue
+        rel = p.relative_to(periodo).as_posix()
+        actuales.add(rel)
+        mt = p.stat().st_mtime
+        v = vistos.get(rel)
+        if not v or v.get("mtime") != mt:
+            vistos[rel] = v = {"mtime": mt, "desde": ahora}
+        if ahora - mt < cfg["estabilidad_minutos"] * 60:
+            esperando.append((rel, "se está sincronizando o cambió hace poco"))
+            continue
+        f, motivo = GOB.factura_de(p, facturas)
+        if not f:
+            sin_factura.append((rel, motivo))
+            continue
+        por_folio.setdefault(OF._clave_folio(rel), []).append(p)
+    for rel in set(vistos) - actuales:
+        del vistos[rel]
+    for docs in por_folio.values():
+        con_entregable = any(" - ENTREGABLE - " in d.name.upper() for d in docs)
+        viejo = min(vistos[d.relative_to(periodo).as_posix()]["desde"] for d in docs)
+        if con_entregable or ahora - viejo >= cfg["espera_folio_horas"] * 3600:
+            listos += docs
+        else:
+            esperando += [(d.relative_to(periodo).as_posix(), "su folio aún no tiene ENTREGABLE") for d in docs]
+    return {"listos": sorted(listos), "esperando": esperando, "sin_factura": sin_factura}
+
+
+def _copiar(listos: List[Path], periodo: Path, destino: Path) -> None:
+    """Copia de trabajo con solo lo que se va a auditar (la carpeta de Drive no se toca)."""
+    shutil.rmtree(destino, ignore_errors=True)
+    for p in listos:
+        d = destino / p.relative_to(periodo)
+        d.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(p, d)
+
+
+def _consolidado_listo(of: Oficina, bucket: str, lote: str, version: str) -> bool:
+    r = of.c("s3").list_objects_v2(Bucket=bucket, Prefix=f"resultados/{lote}/{version}/consolidado/pendientes_ia.json")
+    return r.get("KeyCount", 0) > 0
+
+
+def _etapa_hecha(of: Oficina, cliente: str, lote: str, version: str, etapa: str) -> bool:
+    its = of.etapas(cliente, f"{lote}#{version}#{etapa}")
+    return bool(its) and valor(its[0], "total", 0) > 0 and valor(its[0], "hechas", 0) >= valor(its[0], "total", 0)
+
+
+def _informe(of: Oficina, cliente: str, lote: str, sel: Dict[str, Any]) -> None:
+    d = of.ruta("carpeta_resultados", "./resultados") / cliente / lote
+    d.mkdir(parents=True, exist_ok=True)
+    lineas = [f"Vigía · {dt.datetime.now():%Y-%m-%d %H:%M}", ""]
+    for titulo, xs in (("SIN FACTURA EN LA GOBERNANZA (no se auditan)", sel["sin_factura"]),
+                       ("EN ESPERA", sel["esperando"])):
+        lineas += [f"{titulo}: {len(xs)}"] + [f"  {r}  —  {m}" for r, m in xs] + [""]
+    (d / "VIGIA_PENDIENTES.txt").write_text("\n".join(lineas), encoding="utf-8")
+
+
+def atender_lote(of: Oficina, cliente: str, carpeta_cliente: Path, periodo: Path, st: Dict[str, Any],
+                 cfg: Dict[str, Any], simular: bool, log) -> None:
+    lote = nombre_lote(periodo.name)
+    cli = of.cliente(cliente)
+    version = st.get("version")
+
+    # 1) Una versión en curso: avanzarla (no se abre otra hasta que tenga su Excel).
+    if st.get("fase") == "capa1":
+        if st.get("tareas_capa1") and not _etapa_hecha(of, cliente, lote, version, "capa1"):
+            log(f"{lote}/{version}: primera revisión en curso")
+            return
+        if simular:
+            log(f"{lote}/{version}: encolaría la segunda revisión (IA)")
+            return
+        r = OF.cmd_encolar(of, _ns(cliente=cliente, lote=lote, version=version, capa="2"))
+        if not r.get("encoladas"):  # nada que mandar a la IA: el Excel sale directo de consolidar
+            OF.cmd_encolar(of, _ns(cliente=cliente, lote=lote, version=version, capa="consolidar"))
+        log(f"{lote}/{version}: primera revisión lista → segunda revisión encolada ({r.get('pdfs', 0)} PDF)")
+        st["fase"] = "capa2"
+        return
+    if st.get("fase") == "capa2":
+        if not _consolidado_listo(of, cli["bucket"], lote, version):
+            log(f"{lote}/{version}: segunda revisión / Excel en curso")
+            return
+        st["fase"] = "listo"
+        log(f"{lote}/{version}: Excel listo")
+
+    # 2) Sin versión en curso: ¿hay algo nuevo que valga la pena mandar?
+    gob = _gobernanza(carpeta_cliente, periodo)
+    if not gob:
+        log(f"{lote}: falta la Gobernanza (GOBERNANZA_*.xlsx en {carpeta_cliente.name} o en {periodo.name})")
+        return
+    try:
+        facturas = GOB.leer_gobernanza(gob)
+    except GOB.GobernanzaInvalida as e:
+        log(f"{lote}: {e}")
+        return
+    ahora = _ahora()
+    sel = seleccionar(periodo, facturas, st.setdefault("vistos", {}), cfg, ahora)
+    _informe(of, cliente, lote, sel)
+    subidos = st.get("subidos", {})
+    nuevos = [p for p in sel["listos"]
+              if subidos.get(p.relative_to(periodo).as_posix()) != st["vistos"][p.relative_to(periodo).as_posix()]["mtime"]]
+    if not nuevos:
+        log(f"{lote}: sin cambios ({len(sel['listos'])} listos, {len(sel['esperando'])} en espera, "
+            f"{len(sel['sin_factura'])} sin factura)")
+        return
+    espera_h = (ahora - min(st["vistos"][p.relative_to(periodo).as_posix()]["desde"] for p in nuevos)) / 3600
+    if len(nuevos) < cfg["min_pdfs"] and espera_h < cfg["max_espera_horas"]:
+        log(f"{lote}: {len(nuevos)} PDF nuevos; se juntan hasta {cfg['min_pdfs']} o "
+            f"{cfg['max_espera_horas']} h (llevan {espera_h:.1f} h)")
+        return
+
+    siguiente = f"v{int((version or 'v00').lstrip('v')) + 1:02d}"
+    log(f"{lote}/{siguiente}: {len(nuevos)} PDF nuevos o cambiados de {len(sel['listos'])} listos "
+        f"(Gobernanza: {gob.name})")
+    if simular:
+        return
+    trabajo = of.ruta("vigia_trabajo", str(AQUI / "vigia_trabajo")) / cliente / lote
+    _copiar(sel["listos"], periodo, trabajo / "pdfs")
+    n_plan, _, sin = GOB.armar_datos((trabajo / "pdfs").rglob("*.pdf"), facturas, trabajo / "datos", lote, log)
+    if sin:  # no debería pasar: seleccionar() ya los dejó fuera
+        log(f"{lote}: {len(sin)} PDF sin factura al armar el plan: {sin[:3]}")
+    r = OF.cmd_subir(of, _ns(cliente=cliente, lote=lote, version=siguiente, pdfs=str(trabajo / "pdfs"),
+                             periodo=lote, datos=str(trabajo / "datos"), version_previa=version))
+    log(f"{lote}/{siguiente}: subidos {r['subidos']} PDF ({r['archivos']} en la versión, {n_plan} en el plan)")
+    r = OF.cmd_encolar(of, _ns(cliente=cliente, lote=lote, version=siguiente, capa="1"))
+    log(f"{lote}/{siguiente}: primera revisión encolada ({r.get('pdfs', 0)} PDF)")
+    # Sin tareas (p. ej. se volvió a guardar un PDF sin cambiar su contenido): pasa directo a la IA.
+    st.update(version=siguiente, fase="capa1", tareas_capa1=r.get("encoladas", 0),
+              subidos={p.relative_to(periodo).as_posix(): st["vistos"][p.relative_to(periodo).as_posix()]["mtime"]
+                       for p in sel["listos"]})
+
+
+def main() -> None:
+    consola_utf8()
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--simular", action="store_true", help="solo decir qué haría; no sube ni encola")
+    a = ap.parse_args()
+
+    of = Oficina()
+    vcfg = of.cfg.get("vigia") or sys.exit("Falta la sección «vigia» en oficina.yaml")
+    cfg = {**DEFECTOS, **{k: vcfg[k] for k in DEFECTOS if k in vcfg}}
+    raiz = Path(os.path.expandvars(str(vcfg["raiz"])))
+    if not raiz.is_dir():
+        sys.exit(f"No encuentro la carpeta de Drive {raiz} (¿está abierto Google Drive para escritorio?)")
+
+    ruta_estado = of.ruta("vigia_estado", str(AQUI / "vigia_estado.json"))
+    candado = ruta_estado.with_suffix(".lock")
+    if candado.exists() and time.time() - candado.stat().st_mtime < 3 * 3600:
+        print("Otra pasada del vigía sigue corriendo; se omite esta.")
+        return
+    candado.write_text(str(os.getpid()))
+    bitacora = ruta_estado.with_name("vigia.log")
+
+    def log(msg: str) -> None:
+        linea = f"{dt.datetime.now():%Y-%m-%d %H:%M} {'[simulación] ' if a.simular else ''}{msg}"
+        print(linea, flush=True)
+        if not a.simular:
+            with bitacora.open("a", encoding="utf-8") as f:
+                f.write(linea + "\n")
+
+    try:
+        estado = json.loads(ruta_estado.read_text(encoding="utf-8")) if ruta_estado.exists() else {}
+        if not a.simular:
+            OF.cmd_resultados(of, _ns())  # baja los Excel y resultados que hayan llegado
+        for cliente, c in (vcfg.get("clientes") or {}).items():
+            carpeta = raiz / c["carpeta"]
+            if not carpeta.is_dir():
+                log(f"{cliente}: no existe {carpeta}")
+                continue
+            for periodo in sorted(d for d in carpeta.iterdir() if d.is_dir()):
+                st = estado.setdefault(cliente, {}).setdefault(nombre_lote(periodo.name), {})
+                try:
+                    atender_lote(of, cliente, carpeta, periodo, st, cfg, a.simular, log)
+                except Exception as e:  # noqa: BLE001  un lote con problema no detiene a los demás
+                    log(f"{cliente}/{periodo.name}: ERROR {type(e).__name__}: {e}")
+                if not a.simular:  # después de cada lote: si algo falla luego, no se repite lo ya hecho
+                    ruta_estado.write_text(json.dumps(estado, ensure_ascii=False, indent=1), encoding="utf-8")
+    finally:
+        candado.unlink(missing_ok=True)
+
+
+if __name__ == "__main__":
+    main()

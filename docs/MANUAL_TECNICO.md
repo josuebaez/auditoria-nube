@@ -385,6 +385,36 @@ python oficina/oficina.py corte --cliente ases --desactivar
 python oficina/oficina.py reanudar --cliente ases --task-id <id>
 ```
 
+### Auditar lo que se sube a Google Drive (vigía)
+
+`oficina/vigia.py` revisa una carpeta de **Google Drive para escritorio** y audita
+solo los PDF nuevos o cambiados. Cada periodo es un lote y cada tanda es una
+versión (v01, v02…): primera revisión, segunda revisión y Excel, sin intervenir.
+
+```
+<raiz>/<carpeta del cliente>/GOBERNANZA_*.xlsx          (o dentro del periodo)
+<raiz>/<carpeta del cliente>/<PERIODO>/<PROVEEDOR>/*.pdf
+```
+
+El plan y el universo del Motor se arman con la hoja «RELACIÓN FACTURAS» de la
+Gobernanza (`oficina/gobernanza.py`): cada PDF se liga a su factura por
+proveedor y folio. Antes de mandar un PDF, el vigía comprueba que ya no esté
+sincronizándose, que su folio tenga ENTREGABLE y que tenga factura. Lo que no
+cumple queda en `<carpeta_resultados>/<cliente>/<lote>/VIGIA_PENDIENTES.txt`.
+Para gastar poco junta documentos (`min_pdfs`, `max_espera_horas`). La
+configuración va en la sección `vigia` de `oficina.yaml` (ver
+`oficina.example.yaml`).
+
+```bash
+python oficina/vigia.py --simular   # qué haría, sin subir nada
+python oficina/vigia.py             # una pasada
+```
+
+Programarlo cada 30 minutos en el Programador de tareas de Windows (acción:
+`py`, argumentos: `vigia.py`, iniciar en: la carpeta `oficina`). Su bitácora
+queda en `oficina/vigia.log`. En Drive para escritorio conviene usar el modo
+**Replicar archivos** en la carpeta de auditoría, para que los PDF estén en la PC.
+
 ### Reintentar tareas fallidas
 
 ```bash

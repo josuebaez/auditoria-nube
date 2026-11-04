@@ -20,3 +20,7 @@ infra/estado/.terraform.lock.hcl
 infra/imagen.auto.tfvars
 infra/backend.hcl
 infra/*.plan
+oficina/vigia_estado.json
+oficina/vigia_estado.lock
+oficina/vigia.log
+oficina/vigia_trabajo/

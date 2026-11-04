@@ -43,3 +43,14 @@ respaldo:
   # Aviso si el respaldo falla (urgencia alta). P. ej. el webhook de n8n que manda el WhatsApp.
   aviso_webhook: ""
   # Para cambiar qué se respalda, copiar aquí la lista «fuentes» de respaldo.py y ajustarla.
+
+# Vigía de Drive (vigia.py): audita lo que se va subiendo a Google Drive para escritorio.
+# Estructura: <raiz>/<carpeta del cliente>/GOBERNANZA_*.xlsx y <raiz>/<carpeta>/<PERIODO>/<PROVEEDOR>/*.pdf
+vigia:
+  raiz: "G:/Mi unidad/AUDITORIA"
+  min_pdfs: 100           # junta documentos: con 100 o más la IA cobra la mitad
+  max_espera_horas: 12    # …o lanza lo que haya cuando el más antiguo lleva esto esperando
+  estabilidad_minutos: 10 # no toca un PDF que cambió hace menos de esto (Drive sincronizando)
+  espera_folio_horas: 24  # un folio sin ENTREGABLE espera esto antes de mandarse igual
+  clientes:
+    ases: {carpeta: "ASES MATERIAL"}

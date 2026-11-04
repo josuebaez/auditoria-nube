@@ -1,0 +1,75 @@
+"""Vigía de Drive: qué documentos manda a auditar y cuáles retiene (sin AWS).
+
+    python -m pytest pruebas/prueba_vigia.py -v
+"""
+import hashlib
+import os
+import sys
+import time
+from pathlib import Path
+
+RAIZ = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(RAIZ / "oficina"))
+
+import vigia  # noqa: E402
+
+CFG = {"estabilidad_minutos": 10, "espera_folio_horas": 24, "min_pdfs": 100, "max_espera_horas": 12}
+UUID = "11111111-2222-3333-4444-555555555555"
+U8 = hashlib.md5(UUID.lower().encode()).hexdigest()[:8]
+FACTURAS = [{"folio": "10", "emisor": "GIEDSA SA DE CV", "uuid": UUID.upper()},
+            {"folio": "11", "emisor": "GIEDSA SA DE CV", "uuid": UUID.upper()}]
+
+
+def _pdf(periodo: Path, nombre: str, horas: float) -> Path:
+    p = periodo / "GIEDSA" / nombre
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(b"%PDF-1.4 " + nombre.encode())
+    t = time.time() - horas * 3600
+    os.utime(p, (t, t))
+    return p
+
+
+def _rels(periodo, xs):
+    return sorted(p.relative_to(periodo).as_posix() if isinstance(p, Path) else p[0] for p in xs)
+
+
+def test_folio_completo_estable_y_con_factura_se_manda(tmp_path):
+    per = tmp_path / "AGOSTO"
+    _pdf(per, f"giedsa - ENTREGABLE - 10 - {U8}.pdf", 2)
+    _pdf(per, f"giedsa - Complemento1 - 10 - {U8}.pdf", 2)
+    sel = vigia.seleccionar(per, FACTURAS, {}, CFG, time.time())
+    assert len(sel["listos"]) == 2 and not sel["esperando"] and not sel["sin_factura"]
+
+
+def test_retiene_lo_que_se_esta_sincronizando_y_folios_sin_entregable(tmp_path):
+    per = tmp_path / "AGOSTO"
+    _pdf(per, f"giedsa - ENTREGABLE - 10 - {U8}.pdf", 0)          # recién copiado
+    _pdf(per, f"giedsa - Complemento1 - 11 - {U8}.pdf", 2)        # folio 11 sin ENTREGABLE
+    sel = vigia.seleccionar(per, FACTURAS, {}, CFG, time.time())
+    assert not sel["listos"]
+    motivos = {r: m for r, m in sel["esperando"]}
+    assert "sincroniz" in motivos[f"GIEDSA/giedsa - ENTREGABLE - 10 - {U8}.pdf"]
+    assert "ENTREGABLE" in motivos[f"GIEDSA/giedsa - Complemento1 - 11 - {U8}.pdf"]
+
+
+def test_folio_sin_entregable_se_manda_al_vencer_la_espera(tmp_path):
+    per = tmp_path / "AGOSTO"
+    p = _pdf(per, f"giedsa - Complemento1 - 11 - {U8}.pdf", 2)
+    vistos = {}
+    vigia.seleccionar(per, FACTURAS, vistos, CFG, time.time())
+    vistos[p.relative_to(per).as_posix()]["desde"] -= 25 * 3600   # lo vio hace 25 h
+    sel = vigia.seleccionar(per, FACTURAS, vistos, CFG, time.time())
+    assert _rels(per, sel["listos"]) == [f"GIEDSA/giedsa - Complemento1 - 11 - {U8}.pdf"]
+
+
+def test_sin_factura_no_se_manda(tmp_path):
+    per = tmp_path / "AGOSTO"
+    _pdf(per, "giedsa - ENTREGABLE - 999 - deadbeef.pdf", 2)
+    _pdf(per, "nombre libre.pdf", 2)
+    sel = vigia.seleccionar(per, FACTURAS, {}, CFG, time.time())
+    assert not sel["listos"] and len(sel["sin_factura"]) == 2
+
+
+def test_nombre_de_lote():
+    assert vigia.nombre_lote("Septiembre Q1") == "SEPTIEMBRE_Q1"
+    assert vigia.nombre_lote("AGOSTO") == "AGOSTO"
