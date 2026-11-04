@@ -232,7 +232,7 @@ render:
   calidad_jpeg: 55
   min_dibujos_para_diagrama: 25
 max_caracteres_por_pdf: 26000
-max_tokens_salida: 2500
+max_tokens_salida: 4000  # 2500 cortaba respuestas de 4-6 hallazgos (piloto 3-nov-2026)
 # Imágenes repetidas y firmas (código, sin modelo). Los casos van al Excel oficial y al de
 # revisión, donde la revisora confirma si es error.
 imagenes_repetidas:

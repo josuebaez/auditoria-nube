@@ -115,7 +115,24 @@ def _json_de(texto: str) -> Dict[str, Any]:
     i, j = t.find("{"), t.rfind("}")
     if i < 0 or j < i:
         raise ValueError("la respuesta no trae JSON")
-    return json.loads(t[i:j + 1])
+    try:
+        return json.loads(t[i:j + 1])
+    except ValueError:
+        # Respuesta cortada por el tope de tokens: los hallazgos van antes que los descartados, así
+        # que se rescatan cerrando el JSON en el último descartado completo (o antes de la lista).
+        k = t.find('"descartados"', i)
+        if k < 0:
+            raise
+        cabeza, cola = t[i:k].rstrip().rstrip(","), t[k:]
+        ultimo = cola.rfind("},")
+        for intento in ([cabeza + ", " + cola[:ultimo + 1] + "]}"] if ultimo > 0 else []) + [cabeza + "}"]:
+            try:
+                datos = json.loads(intento)
+            except ValueError:
+                continue
+            datos["_cortada"] = True
+            return datos
+        raise
 
 
 # ----------------------------------------------------------------- preparar

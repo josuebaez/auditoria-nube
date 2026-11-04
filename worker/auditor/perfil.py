@@ -63,6 +63,8 @@ Reglas de redacción:
   SIN copiar el término literal del CFDI.
 - "defecto": etiqueta corta y estable del tipo de defecto (máx. 8 palabras), igual
   para el mismo defecto en otros archivos (agrupa masivos).
+- "descartados": solo candidatos concretos que estuviste a punto de marcar (máx. 8),
+  con "motivo" en una frase de máx. 20 palabras. No listes puntos que no aplican.
 {instrucciones}
 Responde SOLO con un objeto JSON, sin texto antes ni después:
 {{"criterio_materialidad": "BIENES" | "SERVICIOS" | "MIXTO",
