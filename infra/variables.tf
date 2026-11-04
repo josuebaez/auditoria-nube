@@ -112,6 +112,12 @@ variable "tipos_instancia" {
   default     = ["c6i.xlarge", "c6a.xlarge", "c5.xlarge", "m6i.xlarge", "m6a.xlarge"]
 }
 
+variable "usar_spot" {
+  description = "false en cuentas que no permiten Spot (p. ej. el plan Free): solo máquinas bajo demanda."
+  type        = bool
+  default     = true
+}
+
 variable "max_vcpus_spot" {
   description = "Tope de vCPU en Spot para todos los clientes juntos."
   type        = number

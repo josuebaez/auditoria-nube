@@ -100,7 +100,7 @@ resource "aws_launch_template" "trabajador" {
 resource "aws_batch_compute_environment" "spot" {
   compute_environment_name_prefix = "${local.p}-spot-"
   type                            = "MANAGED"
-  state                           = "ENABLED"
+  state                           = "ENABLED" # sin Spot no se apaga (Batch no deja crearlo apagado): queda fuera de la cola
 
   compute_resources {
     type                = "SPOT"
@@ -170,9 +170,12 @@ resource "aws_batch_job_queue" "principal" {
   state    = "ENABLED"
   priority = 1
 
-  compute_environment_order {
-    order               = 1
-    compute_environment = aws_batch_compute_environment.spot.arn
+  dynamic "compute_environment_order" {
+    for_each = var.usar_spot ? [aws_batch_compute_environment.spot.arn] : []
+    content {
+      order               = 1
+      compute_environment = compute_environment_order.value
+    }
   }
   compute_environment_order {
     order               = 2
