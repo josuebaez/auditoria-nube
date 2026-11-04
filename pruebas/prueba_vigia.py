@@ -90,3 +90,18 @@ def test_carpeta_por_factura_se_audita_con_nombre_unico(tmp_path):
     sel = vigia.seleccionar(per, FACTURAS, {}, CFG, time.time())
     assert sorted(sel["destino"].values()) == [f"GIEDSA SA DE CV/giedsa sa de cv - COMPLEMENTO1 - 10 - {u8}.pdf",
                                                f"GIEDSA SA DE CV/giedsa sa de cv - ENTREGABLE - 10 - {u8}.pdf"]
+
+
+def test_carpeta_folio_sin_codigo(tmp_path):
+    """…/PROVEEDOR/10/«10 RECIBO.pdf» (sin código): se liga por proveedor y folio; el código es el UUID."""
+    per = tmp_path / "03 MARZO 2026"
+    for rol in ("ENTREGABLE", "RECIBO"):
+        p = per / "GIEDSA" / "10" / f"10 {rol}.pdf"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"%PDF " + rol.encode())
+        os.utime(p, (time.time() - 7200,) * 2)
+    sel = vigia.seleccionar(per, FACTURAS, {}, CFG, time.time())
+    u8 = UUID.lower()[:8]
+    assert sorted(sel["destino"].values()) == [f"GIEDSA SA DE CV/giedsa sa de cv - ENTREGABLE - 10 - {u8}.pdf",
+                                               f"GIEDSA SA DE CV/giedsa sa de cv - RECIBO - 10 - {u8}.pdf"]
+    assert vigia.nombre_lote(per.name) == "MAR_2026" and vigia.nombre_lote("2026-06 JUNIO") == "JUN_2026"

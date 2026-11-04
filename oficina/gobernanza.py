@@ -120,7 +120,13 @@ def identificar(pdf: Path, raiz: Optional[Path] = None) -> Tuple[Optional[Dict[s
     if m:
         return {"rol": _rol(pdf.stem), "folio": m.group(1), "codigo": m.group(2).lower(),
                 "proveedores": carpetas[:-1]}, ""
-    return None, "el nombre no sigue «proveedor - ROL - folio - código.pdf» ni está en una carpeta FAC-folio_código"
+    # «…/<PROVEEDOR>/296/296 RECIBO.pdf»: carpeta con el folio y el folio al inicio del nombre (sin código).
+    folio = pdf.parent.name.strip()
+    if folio.isdigit() and pdf.stem.startswith(folio + " "):
+        return {"rol": _rol(pdf.stem[len(folio) + 1:]), "folio": folio, "codigo": "",
+                "proveedores": carpetas[:-1]}, ""
+    return None, ("el nombre no sigue «proveedor - ROL - folio - código.pdf» ni está en una carpeta "
+                  "FAC-folio_código o <folio>/«folio ROL.pdf»")
 
 
 def _codigo_ok(codigo: str, uuid: str) -> bool:
@@ -154,7 +160,8 @@ def nombre_canonico(f: Dict[str, Any], info: Dict[str, Any]) -> str:
     """«<PROVEEDOR>/proveedor - ROL - folio - código.pdf»: el Motor ubica los PDF por nombre, que
     debe ser único en todo el lote (en carpetas FAC-… todos se llaman ENTREGABLE.pdf)."""
     prov = " ".join(_llave(str(f["emisor"]).split(",")[0]).split())  # sin «S.A. de C.V.»
-    return f"{prov}/{prov.lower()} - {info['rol']} - {f['folio']} - {info['codigo']}.pdf"
+    codigo = info["codigo"] or f["uuid"].lower()[:8]  # sin código en el nombre: el inicio del UUID
+    return f"{prov}/{prov.lower()} - {info['rol']} - {f['folio']} - {codigo}.pdf"
 
 
 def _concepto(texto: str) -> Tuple[str, str, str]:

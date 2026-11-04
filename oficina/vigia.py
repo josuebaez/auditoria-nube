@@ -60,6 +60,12 @@ def nombre_lote(carpeta: str) -> str:
     m = re.search(r"\b([12])\s*(?:A|ERA|RA|DA|NDA|O)?\.?\s+QUINCENA\s+(?:DE\s+)?([A-Z]{3})[A-Z]*\s+(\d{4})", t)
     if m:
         return f"{m.group(1)}Q_{m.group(2)}_{m.group(3)}"
+    # «03 MARZO 2026» o «2026-06 JUNIO» → «MAR_2026» / «JUN_2026»
+    mes = re.search(r"\b(ENERO|FEBRERO|MARZO|ABRIL|MAYO|JUNIO|JULIO|AGOSTO|SEPTIEMBRE|SETIEMBRE|OCTUBRE|"
+                    r"NOVIEMBRE|DICIEMBRE)\b", t)
+    anio = re.search(r"\b(20\d\d)\b", t)
+    if mes and anio:
+        return f"{mes.group(1)[:3]}_{anio.group(1)}"
     return re.sub(r"[^A-Z0-9]+", "_", t).strip("_")
 
 
