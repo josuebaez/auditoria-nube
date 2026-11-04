@@ -418,6 +418,19 @@ cuando un Excel está listo y si un lote falla. `monitor.py` tiene la sección
 **Vigía de Drive**: qué encontró en cada periodo, en qué etapa va y cuándo fue
 su última pasada (en rojo si lleva más de una hora sin correr).
 
+**Empresas nuevas.** Si aparece en Drive la carpeta de una empresa que no está en
+`vigia.clientes`, el vigía la audita de inmediato como la empresa **provisional**
+(`vigia.provisional`, cliente `nuevas` en `terraform.tfvars`, con límite bajo); sus lotes
+llevan el nombre de la empresa al inicio (`PEDRO_SEP_2026`). Avisa y abre una ventana
+con `alta.py --pendientes`, que prepara el alta oficial (su propio espacio y límite en
+AWS), muestra el plan de Terraform y pregunta **s/n**. Si el plan borraría algo, no
+deja continuar; si el nombre se parece mucho al de una empresa existente, advierte un
+posible error de dedo. Con «s» aplica, actualiza `infra.json`, publica los catálogos y
+agrega la empresa al vigía; los periodos que empezaron como provisionales terminan ahí y
+los nuevos usan su propio espacio. Con «n» sigue como provisional; el acceso directo
+**Dar de alta empresas** del escritorio vuelve a preguntar. Sin `vigia.provisional`,
+las carpetas nuevas no se auditan: solo se avisa.
+
 Programarlo cada 30 minutos en el Programador de tareas de Windows (acción:
 `py`, argumentos: `vigia.py`, iniciar en: la carpeta `oficina`). Su bitácora
 queda en `oficina/vigia.log`. En Drive para escritorio conviene usar el modo

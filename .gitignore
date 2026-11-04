@@ -24,3 +24,5 @@ oficina/vigia_estado.json
 oficina/vigia_estado.lock
 oficina/vigia.log
 oficina/vigia_trabajo/
+oficina/alta.lock
+infra/alta.plan

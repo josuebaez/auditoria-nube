@@ -52,5 +52,8 @@ vigia:
   max_espera_horas: 12    # …o lanza lo que haya cuando el más antiguo lleva esto esperando
   estabilidad_minutos: 10 # no toca un PDF que cambió hace menos de esto (Drive sincronizando)
   espera_folio_horas: 24  # un folio sin ENTREGABLE espera esto antes de mandarse igual
+  # Empresas nuevas: se auditan como esta empresa provisional (darla de alta en terraform.tfvars)
+  # hasta su alta oficial con alta.py. Sin esta línea, solo se avisa.
+  provisional: {cliente: nuevas, perfil: general}
   clientes:
     ases: {carpeta: "ASES MATERIAL"}   # perfil: general-con-capturas  (opcional: catálogo para el vigía)

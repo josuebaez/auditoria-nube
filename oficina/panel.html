@@ -274,6 +274,8 @@ function pintarAlertas(d) {
     if ((x.ultima || "").includes("ERROR")) items.push(["mal", "!", `Vigía ${esc(x.lote)}: ${esc(x.ultima)}`, x.hora]);
     if (x.sin_factura) items.push(["aviso", "!", `Vigía ${esc(x.lote)}: ${x.sin_factura} PDF sin factura en la Gobernanza (ver VIGIA_PENDIENTES.txt)`]);
   });
+  ((d.vigia || {}).provisionales || []).forEach((p) => items.push(["aviso", "!",
+    `<b>${esc(p.carpeta)}</b> se audita como empresa provisional; pendiente de alta oficial — doble clic en «Dar de alta empresas» del escritorio`]));
   ((d.vigia || {}).sin_alta || []).forEach((n) => items.push(["aviso", "!",
     `Carpeta <b>${esc(n)}</b> en Drive sin dar de alta: sus documentos no se auditan hasta agregar la empresa`]));
   (d.fallos || []).forEach((f) => items.push(["aviso", "!", `Trabajo fallido ${esc(f.trabajo)}: ${esc(f.motivo)}`, f.cuando]));

@@ -246,7 +246,10 @@ class Recolector:
                               "hora": (st.get("ultima") or {}).get("hora", "")})
         return {"ultima_pasada": ultima.isoformat(timespec="seconds") if ultima else None,
                 "raiz": str(self.of.cfg["vigia"].get("raiz", "")), "lotes": lotes,
-                "sin_alta": sorted(estado.get("_sin_alta", {}))}
+                "sin_alta": sorted(estado.get("_sin_alta", {})),
+                "provisionales": [{"carpeta": n, "alta": r.get("alta"), "lotes": r.get("lotes", [])}
+                                  for n, r in sorted(estado.get("_provisionales", {}).items())
+                                  if r.get("alta") in ("pendiente", "no")]}
 
     def facturado(self) -> Dict[str, Any]:
         if CACHE.exists():
@@ -391,6 +394,8 @@ def vista(d: Dict[str, Any], intervalo: int) -> Group:
                f"(ver VIGIA_PENDIENTES.txt)" for x in v.get("lotes", []) if x["sin_factura"]]
     avisos += [f"[yellow]● Carpeta «{n}» en Drive sin dar de alta[/]: sus documentos no se auditan"
                for n in v.get("sin_alta", [])]
+    avisos += [f"[yellow]● {p['carpeta']}: se audita como provisional[/], pendiente de alta oficial "
+               f"(acceso directo «Dar de alta empresas» o py alta.py --pendientes)" for p in v.get("provisionales", [])]
     avisos += [f"[dim]· no se pudo leer {e}[/]" for e in d.get("errores", [])]
     al = Panel("\n".join(avisos) or "[green]Sin alertas[/]", title="Alertas", border_style="red" if avisos else "green")
 

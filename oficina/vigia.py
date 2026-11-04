@@ -171,6 +171,23 @@ def avisar(titulo: str, texto: str) -> None:
         pass
 
 
+def abrir_alta() -> bool:
+    """Abre en una ventana nueva el alta de empresas (alta.py --pendientes), si no hay ya una abierta.
+    El vigía no la espera: sigue con lo demás aunque nadie conteste."""
+    if os.name != "nt":
+        return False
+    candado = AQUI / "alta.lock"
+    if candado.exists() and time.time() - candado.stat().st_mtime < 12 * 3600:
+        return False
+    lanzador = shutil.which("py") or str(Path(os.environ.get("LOCALAPPDATA", "")) / "Programs/Python/Launcher/py.exe")
+    try:
+        subprocess.Popen([lanzador, str(AQUI / "alta.py"), "--pendientes"], cwd=str(AQUI),
+                         creationflags=subprocess.CREATE_NEW_CONSOLE)
+        return True
+    except Exception:  # noqa: BLE001  queda el acceso directo «Dar de alta empresas»
+        return False
+
+
 def _a_drive(of: Oficina, cliente: str, carpeta_cliente: Path, lote: str, version: str) -> Path:
     """Copia los Excel del lote a <carpeta del cliente>/_RESULTADOS/<lote>/<VERSION>/ en Drive (el equipo
     los ve sin entrar a esta PC), junto con la lista de pendientes del vigía."""
@@ -198,9 +215,10 @@ def _informe(of: Oficina, cliente: str, lote: str, sel: Dict[str, Any]) -> None:
 
 
 def atender_lote(of: Oficina, cliente: str, carpeta_cliente: Path, periodo: Path, st: Dict[str, Any],
-                 cfg: Dict[str, Any], simular: bool, log, perfil: Optional[str] = None) -> None:
-    """Avanza un lote un paso. `perfil`: catálogo del cliente en el vigía (p. ej. general-con-capturas)."""
-    lote = nombre_lote(periodo.name)
+                 cfg: Dict[str, Any], simular: bool, log, perfil: Optional[str] = None, lote: str = "") -> None:
+    """Avanza un lote un paso. `perfil`: catálogo del cliente en el vigía (p. ej. general-con-capturas).
+    `lote`: nombre del lote si no es el del periodo (las empresas provisionales le anteponen la suya)."""
+    lote = lote or nombre_lote(periodo.name)
     cli = of.cliente(cliente)
     version = st.get("version")
     log_general = log
@@ -322,16 +340,52 @@ def main() -> None:
                 OF.cmd_resultados(of, _ns())  # baja los Excel y resultados que hayan llegado
             except PermissionError as e:  # un Excel abierto no debe detener la auditoría de lo demás
                 log(f"no se pudo bajar un resultado (¿Excel abierto?): {e.filename or e}; se reintenta en la siguiente pasada")
-        for cliente, c in (vcfg.get("clientes") or {}).items():
-            carpeta = raiz / c["carpeta"]
+        clientes = vcfg.get("clientes") or {}
+        por_carpeta = {c["carpeta"]: (k, c) for k, c in clientes.items()}
+        # Empresa provisional: audita las carpetas de empresas que aún no están dadas de alta.
+        prov = vcfg.get("provisional") or {}
+        prov_cli = prov.get("cliente") if prov.get("cliente") in of.infra["clientes"] else None
+        registro = estado.setdefault("_provisionales", {})  # carpeta → {desde, lotes, alta, preguntado}
+        hoy = dt.datetime.now().isoformat(timespec="seconds")
+
+        # Primero las empresas dadas de alta (en el orden de oficina.yaml), después las nuevas.
+        # Las carpetas que empiezan con «_» o «.» no son empresas ni periodos (p. ej. _RESULTADOS).
+        visibles = {d.name for d in raiz.iterdir() if d.is_dir() and not d.name.startswith(("_", "."))}
+        orden = [c["carpeta"] for c in clientes.values()] + sorted(visibles - set(por_carpeta))
+        sin_alta = []
+        for nombre in orden:
+            carpeta = raiz / nombre
             if not carpeta.is_dir():
-                log(f"{cliente}: no existe {carpeta}")
+                log(f"{por_carpeta[nombre][0]}: no existe {carpeta}")
                 continue
-            # Las carpetas que empiezan con «_» o «.» no son periodos (p. ej. _RESULTADOS).
+            reg = registro.get(nombre)
+            if nombre not in por_carpeta:
+                if not prov_cli:
+                    sin_alta.append(nombre)
+                    continue
+                if reg is None:  # empresa nueva: se audita ya como provisional y se pide su alta
+                    reg = registro[nombre] = {"desde": hoy, "lotes": [], "alta": "pendiente", "preguntado": False}
+                    log(f"empresa nueva «{nombre}»: se audita como provisional ({prov_cli}); pendiente de alta oficial")
+                    if not a.simular:
+                        avisar(f"Empresa nueva: {nombre}", "Se audita como provisional. Se abrirá la ventana para darla de alta.")
+            prefijo = re.sub(r"[^A-Z0-9]+", "_", unicodedata.normalize("NFKD", nombre).encode("ascii", "ignore")
+                             .decode().upper()).strip("_") + "_"
             for periodo in sorted(d for d in carpeta.iterdir() if d.is_dir() and not d.name.startswith(("_", "."))):
-                st = estado.setdefault(cliente, {}).setdefault(nombre_lote(periodo.name), {})
+                lote_prov = prefijo + nombre_lote(periodo.name)
+                # Un periodo que empezó como provisional se queda ahí aunque la empresa ya tenga alta:
+                # su historial de versiones vive en ese espacio (cambiarlo obligaría a pagar todo de nuevo).
+                if nombre in por_carpeta and not (reg and lote_prov in reg["lotes"]):
+                    cliente, c = por_carpeta[nombre]
+                    lote, perfil = nombre_lote(periodo.name), c.get("perfil")
+                elif prov_cli:
+                    cliente, lote, perfil = prov_cli, lote_prov, prov.get("perfil")
+                    if lote not in reg["lotes"]:
+                        reg["lotes"].append(lote)
+                else:
+                    continue
+                st = estado.setdefault(cliente, {}).setdefault(lote, {})
                 try:
-                    atender_lote(of, cliente, carpeta, periodo, st, cfg, a.simular, log, c.get("perfil"))
+                    atender_lote(of, cliente, carpeta, periodo, st, cfg, a.simular, log, perfil, lote)
                 except Exception as e:  # noqa: BLE001  un lote con problema no detiene a los demás
                     log(f"{cliente}/{periodo.name}: ERROR {type(e).__name__}: {e}")
                     st["ultima"] = {"msg": f"ERROR {type(e).__name__}: {e}", "hora": dt.datetime.now().isoformat(timespec="seconds")}
@@ -339,18 +393,20 @@ def main() -> None:
                         avisar(f"Vigía: error en {periodo.name}", f"{type(e).__name__}: {str(e)[:120]}")
                 if not a.simular:  # después de cada lote: si algo falla luego, no se repite lo ya hecho
                     ruta_estado.write_text(json.dumps(estado, ensure_ascii=False, indent=1), encoding="utf-8")
-        # Carpetas de empresas que no están dadas de alta: no se auditan (necesitan su espacio y sus
-        # límites en AWS), pero se avisa una vez para que no se queden olvidadas.
-        conocidas = {c["carpeta"] for c in (vcfg.get("clientes") or {}).values()}
-        nuevas = sorted(d.name for d in raiz.iterdir()
-                        if d.is_dir() and not d.name.startswith(("_", ".")) and d.name not in conocidas)
+
+        # Sin empresa provisional configurada, las carpetas nuevas no se auditan: solo se avisa una vez.
         previas = estado.get("_sin_alta", {})
-        estado["_sin_alta"] = {n: previas.get(n, dt.datetime.now().isoformat(timespec="seconds")) for n in nuevas}
-        for n in nuevas:
+        estado["_sin_alta"] = {n: previas.get(n, hoy) for n in sin_alta}
+        for n in sin_alta:
             if n not in previas:
                 log(f"carpeta «{n}» sin dar de alta: no se audita hasta agregar la empresa (terraform.tfvars y oficina.yaml)")
                 if not a.simular:
                     avisar(f"Empresa sin dar de alta: {n}", "Sus documentos no se auditarán hasta darla de alta.")
+        # Ventana para dar de alta a las empresas nuevas (una sola vez por empresa).
+        nuevas = [n for n, r in registro.items() if r.get("alta") == "pendiente" and not r.get("preguntado")]
+        if nuevas and not a.simular and abrir_alta():
+            for n in nuevas:
+                registro[n]["preguntado"] = True
         if not a.simular:
             ruta_estado.write_text(json.dumps(estado, ensure_ascii=False, indent=1), encoding="utf-8")
     finally:
