@@ -73,3 +73,20 @@ def test_sin_factura_no_se_manda(tmp_path):
 def test_nombre_de_lote():
     assert vigia.nombre_lote("Septiembre Q1") == "SEPTIEMBRE_Q1"
     assert vigia.nombre_lote("AGOSTO") == "AGOSTO"
+    assert vigia.nombre_lote("1A QUINCENA SEPTIEMBRE 2026") == "1Q_SEP_2026"
+    assert vigia.nombre_lote("2nda quincena de septiembre 2026") == "2Q_SEP_2026"
+
+
+def test_carpeta_por_factura_se_audita_con_nombre_unico(tmp_path):
+    """…/PROVEEDOR/CLIENTE/FAC-10_<uuid8>/ENTREGABLE.pdf: todos se llaman igual; el Motor los
+    ubica por nombre, así que se copian como «prov - ROL - folio - código.pdf»."""
+    per = tmp_path / "1A QUINCENA"
+    u8 = UUID.lower()[:8]
+    for rol in ("ENTREGABLE", "COMPLEMENTO 1"):
+        p = per / "GIEDSA" / "CLIENTE X" / f"FAC-10_{u8}" / f"{rol}.pdf"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"%PDF " + rol.encode())
+        os.utime(p, (time.time() - 7200,) * 2)
+    sel = vigia.seleccionar(per, FACTURAS, {}, CFG, time.time())
+    assert sorted(sel["destino"].values()) == [f"GIEDSA SA DE CV/giedsa sa de cv - COMPLEMENTO1 - 10 - {u8}.pdf",
+                                               f"GIEDSA SA DE CV/giedsa sa de cv - ENTREGABLE - 10 - {u8}.pdf"]

@@ -54,7 +54,11 @@ def _ns(**k):
 
 
 def nombre_lote(carpeta: str) -> str:
+    """«1A QUINCENA SEPTIEMBRE 2026» → «1Q_SEP_2026»; cualquier otro nombre, en mayúsculas y sin espacios."""
     t = unicodedata.normalize("NFKD", carpeta).encode("ascii", "ignore").decode().upper()
+    m = re.search(r"\b([12])\s*(?:A|ERA|RA|DA|NDA|O)?\.?\s+QUINCENA\s+(?:DE\s+)?([A-Z]{3})[A-Z]*\s+(\d{4})", t)
+    if m:
+        return f"{m.group(1)}Q_{m.group(2)}_{m.group(3)}"
     return re.sub(r"[^A-Z0-9]+", "_", t).strip("_")
 
 
@@ -77,12 +81,13 @@ def seleccionar(periodo: Path, facturas: List[Dict[str, Any]], vistos: Dict[str,
     """Qué PDF del periodo están listos para auditarse. `vistos` (rel → {mtime, desde}) se actualiza:
     `desde` es cuándo el vigía vio por primera vez esa versión del archivo."""
     listos, esperando, sin_factura = [], [], []
-    por_folio: Dict[str, List[Path]] = {}
+    por_factura: Dict[str, List[Path]] = {}
+    destino: Dict[Path, str] = {}  # PDF → nombre con el que se audita
     actuales = set()
     for p in sorted(periodo.rglob("*.pdf")):
-        if p.name.startswith(("~", ".")) or p.parent == periodo:
-            continue
         rel = p.relative_to(periodo).as_posix()
+        if p.name.startswith(("~", ".")) or p.parent == periodo or any(c.startswith(("_", ".")) for c in rel.split("/")[:-1]):
+            continue
         actuales.add(rel)
         mt = p.stat().st_mtime
         v = vistos.get(rel)
@@ -91,28 +96,36 @@ def seleccionar(periodo: Path, facturas: List[Dict[str, Any]], vistos: Dict[str,
         if ahora - mt < cfg["estabilidad_minutos"] * 60:
             esperando.append((rel, "se está sincronizando o cambió hace poco"))
             continue
-        f, motivo = GOB.factura_de(p, facturas)
+        f, info, motivo = GOB.ubicar(p, facturas, periodo)
         if not f:
             sin_factura.append((rel, motivo))
             continue
-        por_folio.setdefault(OF._clave_folio(rel), []).append(p)
+        nombre = GOB.nombre_canonico(f, info)
+        if nombre in destino.values():
+            otro = next(q for q, n in destino.items() if n == nombre).relative_to(periodo).as_posix()
+            sin_factura.append((rel, f"es el mismo documento ({info['rol']}, folio {f['folio']}) que {otro}"))
+            continue
+        destino[p] = nombre
+        por_factura.setdefault(f["uuid"], []).append(p)
     for rel in set(vistos) - actuales:
         del vistos[rel]
-    for docs in por_folio.values():
-        con_entregable = any(" - ENTREGABLE - " in d.name.upper() for d in docs)
+    for docs in por_factura.values():
+        con_entregable = any(" - ENTREGABLE - " in destino[d] for d in docs)
         viejo = min(vistos[d.relative_to(periodo).as_posix()]["desde"] for d in docs)
         if con_entregable or ahora - viejo >= cfg["espera_folio_horas"] * 3600:
             listos += docs
         else:
             esperando += [(d.relative_to(periodo).as_posix(), "su folio aún no tiene ENTREGABLE") for d in docs]
-    return {"listos": sorted(listos), "esperando": esperando, "sin_factura": sin_factura}
+    return {"listos": sorted(listos), "esperando": esperando, "sin_factura": sin_factura,
+            "destino": {p: destino[p] for p in listos}}
 
 
-def _copiar(listos: List[Path], periodo: Path, destino: Path) -> None:
-    """Copia de trabajo con solo lo que se va a auditar (la carpeta de Drive no se toca)."""
+def _copiar(sel: Dict[str, Any], destino: Path) -> None:
+    """Copia de trabajo con solo lo que se va a auditar, con el nombre del Motor
+    («PROVEEDOR/prov - ROL - folio - código.pdf»). La carpeta de Drive no se toca."""
     shutil.rmtree(destino, ignore_errors=True)
-    for p in listos:
-        d = destino / p.relative_to(periodo)
+    for p, nombre in sel["destino"].items():
+        d = destino / nombre
         d.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(p, d)
 
@@ -196,7 +209,7 @@ def atender_lote(of: Oficina, cliente: str, carpeta_cliente: Path, periodo: Path
     if simular:
         return
     trabajo = of.ruta("vigia_trabajo", str(AQUI / "vigia_trabajo")) / cliente / lote
-    _copiar(sel["listos"], periodo, trabajo / "pdfs")
+    _copiar(sel, trabajo / "pdfs")
     n_plan, _, sin = GOB.armar_datos((trabajo / "pdfs").rglob("*.pdf"), facturas, trabajo / "datos", lote, log)
     if sin:  # no debería pasar: seleccionar() ya los dejó fuera
         log(f"{lote}: {len(sin)} PDF sin factura al armar el plan: {sin[:3]}")
