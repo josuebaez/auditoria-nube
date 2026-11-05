@@ -289,3 +289,42 @@ def test_nombre_de_trabajo():
 
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-v"]))
+
+
+# ------------------------------------------------- cuota de llamadas por minuto
+def test_turno_reparte_la_cuota_por_minuto(nube, monkeypatch):
+    """La cuota es de la cuenta: el contador del minuto lo comparten todas las máquinas."""
+    import auditor.nube as NB
+    reloj = {"t": 6000.0}
+    esperas = []
+    monkeypatch.setattr(NB.time, "time", lambda: reloj["t"])
+    monkeypatch.setattr(NB.time, "sleep", lambda s: (esperas.append(s), reloj.update(t=reloj["t"] + s)))
+    nube.cfg.llamadas_minuto = 2
+    for _ in range(3):
+        nube.turno_modelo()
+    assert len(esperas) == 1 and int(reloj["t"] // 60) == 101   # la tercera pasó al minuto siguiente
+
+
+def test_saturada_se_repite_sin_cobrar_y_otro_error_no(nube, tmp_path, monkeypatch):
+    monkeypatch.setattr(capa2.time, "sleep", lambda s: None)
+    rechazos = {"n": 2}
+    normal = nube.bedrock_rt.invoke_model
+
+    def saturada(**k):
+        if rechazos["n"]:
+            rechazos["n"] -= 1
+            raise Exception("An error occurred (ThrottlingException) when calling the InvokeModel operation")
+        return normal(**k)
+
+    nube.bedrock_rt.invoke_model = saturada
+    _preparar(nube, 1)
+    _enviar(nube, _tarea(), tmp_path)
+    assert nube.bedrock_rt.llamadas == 1 and rechazos["n"] == 0  # dos rechazos y luego la respuesta
+
+    def falla(**_):
+        nube.bedrock_rt.llamadas += 1
+        raise Exception("ValidationException: el mensaje es inválido")
+
+    nube.bedrock_rt.invoke_model = falla
+    _enviar(nube, _tarea("enviar-L1-v01-222"), tmp_path)
+    assert nube.bedrock_rt.llamadas == 2                          # un solo intento: pudo cobrarse

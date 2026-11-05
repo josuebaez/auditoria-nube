@@ -234,6 +234,16 @@ data "aws_iam_policy_document" "trabajo" {
     }
   }
   statement {
+    sid       = "CupoDelModeloCompartido" # contador por minuto de las llamadas a Claude de toda la cuenta
+    actions   = ["dynamodb:UpdateItem"]
+    resources = [aws_dynamodb_table.control.arn]
+    condition {
+      test     = "ForAllValues:StringEquals"
+      variable = "dynamodb:LeadingKeys"
+      values   = ["CUPO#cuenta"]
+    }
+  }
+  statement {
     sid       = "Metricas"
     actions   = ["cloudwatch:PutMetricData"]
     resources = ["*"]
@@ -328,6 +338,7 @@ resource "aws_batch_job_definition" "trabajador" {
       { name = "BEDROCK_REGION", value = local.bedrock_region },
       { name = "BEDROCK_ROL_ARN", value = aws_iam_role.bedrock_lotes[each.key].arn },
       { name = "BEDROCK_MIN_REGISTROS", value = tostring(var.bedrock_min_registros) },
+      { name = "MODELO_LLAMADAS_MINUTO", value = tostring(var.modelo_llamadas_por_minuto) },
       { name = "BEDROCK_MAX_REGISTROS", value = tostring(var.bedrock_max_registros) },
       { name = "PRECIOS", value = jsonencode(var.precios_modelo) },
       { name = "LIMITE_MENSUAL_USD", value = tostring(each.value.limite_mensual_usd) },

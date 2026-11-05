@@ -9,6 +9,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import os
+import random
 import threading
 import time
 from dataclasses import dataclass, field
@@ -43,6 +44,7 @@ class Cfg:
     motor_dir: Path
     trabajo_dir: Path
     inactividad_s: int
+    llamadas_minuto: int = 0
     extra: Dict[str, Any] = field(default_factory=dict)
 
     @classmethod
@@ -69,6 +71,7 @@ class Cfg:
             motor_dir=Path(e.get("MOTOR_DIR", "/opt/motor")),
             trabajo_dir=Path(e.get("TRABAJO_DIR", "/tmp/auditoria")),
             inactividad_s=int(e.get("SALIR_TRAS_INACTIVIDAD_S", "90")),
+            llamadas_minuto=int(e.get("MODELO_LLAMADAS_MINUTO", "0") or 0),
         )
 
 
@@ -82,8 +85,10 @@ class Nube:
         self.ddb = boto3.client("dynamodb", config=_RETRY)
         self.cw = boto3.client("cloudwatch", config=_RETRY)
         self.bedrock = boto3.client("bedrock", region_name=cfg.bedrock_region, config=_RETRY)
+        # Sin reintentos de boto3: cada intento cuenta contra la cuota de llamadas por minuto, que
+        # se reparte con turno_modelo(); la saturación la reintenta capa2 cuando hay turno.
         self.bedrock_rt = boto3.client("bedrock-runtime", region_name=cfg.bedrock_region,
-                                       config=Config(retries={"max_attempts": 12, "mode": "adaptive"},
+                                       config=Config(retries={"total_max_attempts": 1, "mode": "standard"},
                                                      read_timeout=600))
 
     # ------------------------------------------------------------------ S3
@@ -170,6 +175,24 @@ class Nube:
                                  if not isinstance(v, str) else v}
         self.ddb.update_item(TableName=self.cfg.tabla, Key=self._k("TAREA", task_id),
                              UpdateExpression=expr, ExpressionAttributeValues=valores)
+
+    def turno_modelo(self) -> None:
+        """Espera turno para una llamada a Claude. La cuota de llamadas por minuto es de toda la
+        cuenta: un contador por minuto en la tabla de control, compartido por todas las máquinas y
+        empresas. Sin cuota configurada (MODELO_LLAMADAS_MINUTO=0) no espera."""
+        tope = self.cfg.llamadas_minuto
+        while tope > 0:
+            minuto = int(time.time() // 60)
+            try:
+                self.ddb.update_item(
+                    TableName=self.cfg.tabla, Key={"pk": {"S": "CUPO#cuenta"}, "sk": {"S": str(minuto)}},
+                    UpdateExpression="ADD n :uno SET expira = :x",
+                    ConditionExpression="attribute_not_exists(n) OR n < :tope",
+                    ExpressionAttributeValues={":uno": {"N": "1"}, ":tope": {"N": str(tope)},
+                                               ":x": {"N": str(minuto * 60 + 3600)}})
+                return
+            except self.ddb.exceptions.ConditionalCheckFailedException:
+                time.sleep(60 - time.time() % 60 + random.uniform(0.2, 3))  # al siguiente minuto
 
     def etapa_avanzar(self, lote: str, version: str, etapa: str, task_id: str) -> Dict[str, int]:
         """Cuenta una tarea terminada de la etapa y devuelve {total, hechas}. Cada task_id cuenta

@@ -24,6 +24,7 @@ import hashlib
 import json
 import math
 import re
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -37,6 +38,7 @@ from .paquete import PaqueteRechazado, materializar, prefijo_capa2, prefijo_resu
 from .referencias import Referencias
 
 TOKENS_POR_IMAGEN = 1500
+SATURADA_INTENTOS = 20  # rechazos por saturación (gratuitos) que se toleran por llamada
 CHARS_POR_TOKEN = 3.5
 
 
@@ -547,17 +549,24 @@ def _bajo_demanda(nube: Nube, m: Dict[str, Any], tarea: Dict[str, Any], entradas
 
         def _uno(linea: str) -> str:
             reg = json.loads(linea)
-            try:
-                r = nube.bedrock_rt.invoke_model(modelId=nube.cfg.modelo_id, body=json.dumps(reg["modelInput"]),
-                                                 contentType="application/json", accept="application/json")
-                return json.dumps({"recordId": reg["recordId"], "modelOutput": json.loads(r["body"].read())},
-                                  ensure_ascii=False)
-            except Exception as e:  # noqa: BLE001
-                return json.dumps({"recordId": reg["recordId"], "error": {"errorMessage": str(e)}},
-                                  ensure_ascii=False)
+            for intento in range(SATURADA_INTENTOS):
+                nube.turno_modelo()
+                try:
+                    r = nube.bedrock_rt.invoke_model(modelId=nube.cfg.modelo_id, body=json.dumps(reg["modelInput"]),
+                                                     contentType="application/json", accept="application/json")
+                    return json.dumps({"recordId": reg["recordId"], "modelOutput": json.loads(r["body"].read())},
+                                      ensure_ascii=False)
+                except Exception as e:  # noqa: BLE001
+                    # Saturada: Bedrock la rechazó sin procesarla (no se cobra); se repite con otro
+                    # turno. Cualquier otro error no se reintenta: la llamada pudo haberse cobrado.
+                    if "ThrottlingException" in str(e) and intento + 1 < SATURADA_INTENTOS:
+                        time.sleep(60 - time.time() % 60)
+                        continue
+                    return json.dumps({"recordId": reg["recordId"], "error": {"errorMessage": str(e)}},
+                                      ensure_ascii=False)
+            raise AssertionError("inalcanzable")
 
-        # Cada llamada lleva un folio completo y tarda más: con 8 a la vez dos máquinas alcanzan la
-        # cuota de llamadas por minuto; lo que la pase lo frena el reintento adaptativo de boto3.
+        # Las llamadas esperan turno (nube.turno_modelo): la cuota es de la cuenta, no de la máquina.
         with ThreadPoolExecutor(max_workers=int(P().get("llamadas_simultaneas", 8))) as ex:
             resultados = list(ex.map(_uno, lineas))
         nube.escribir_bytes(key_out, ("\n".join(resultados) + "\n").encode("utf-8"), "application/x-ndjson")

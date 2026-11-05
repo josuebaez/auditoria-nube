@@ -85,6 +85,12 @@ variable "precios_modelo" {
   }
 }
 
+variable "modelo_llamadas_por_minuto" {
+  description = "Cuota de llamadas por minuto al modelo en la cuenta (Service Quotas de Bedrock). Las máquinas se la reparten; 0 = sin control."
+  type        = number
+  default     = 10
+}
+
 variable "bedrock_min_registros" {
   description = "Mínimo de registros por trabajo de lotes de Bedrock (cuota de la cuenta). Por debajo se usa bajo demanda."
   type        = number
