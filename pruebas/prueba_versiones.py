@@ -187,8 +187,13 @@ def corrida(tmp_path_factory):
         from auditor import main as W
         from auditor.nube import Cfg, Nube
         of = Oficina()
-        OF.cmd_perfil(of, _ns(accion="publicar", archivo=str(OF.CARPETA_PERFILES / "general-2026-10-15.yaml"),
-                              vigente=True, forzar=False))
+        # Este escenario prueba que lo del Motor persiste entre versiones: el perfil lo activa.
+        perfil = tmp / "general-2026-10-15.yaml"
+        perfil.write_text((OF.CARPETA_PERFILES / perfil.name).read_text(encoding="utf-8") + "\nusar_motor: true\n",
+                          encoding="utf-8")
+        OF.cmd_perfil(of, _ns(accion="publicar", archivo=str(perfil), vigente=True, forzar=False))
+        from auditor import perfil as PF
+        PF._CACHE.clear()  # otras pruebas pudieron dejar el perfil sin el Motor
         nube = Nube(Cfg.desde_entorno())
         claude = Claude()
         nube.bedrock_rt.invoke_model = claude

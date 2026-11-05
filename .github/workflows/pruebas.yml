@@ -15,7 +15,7 @@ jobs:
         with:
           python-version: "3.11"   # la misma que la imagen del trabajador
       - run: pip install -r pruebas/requirements.txt
-      - run: python -m pytest pruebas/prueba_reintentos.py pruebas/prueba_pendientes.py pruebas/prueba_versiones.py pruebas/prueba_folios.py pruebas/prueba_respuestas.py -q
+      - run: python -m pytest pruebas/prueba_reintentos.py pruebas/prueba_pendientes.py pruebas/prueba_versiones.py pruebas/prueba_folios.py pruebas/prueba_respuestas.py pruebas/prueba_forma.py -q
 
   terraform:
     name: Terraform (formato y validación)

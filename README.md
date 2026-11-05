@@ -11,14 +11,21 @@ auditoría listo para corregir.
 
 ## Cómo audita
 
-1. **Primera revisión:** el Motor revisa la forma, las cuentas contra el espejo
-   y los errores conocidos. Es rápida y casi gratuita.
-2. **Corrección en la oficina:** se reparan los hallazgos y se sube una versión
-   nueva. Solo se vuelve a revisar lo que cambió.
-3. **Segunda revisión:** un modelo de inteligencia artificial (Claude, en Amazon
-   Bedrock) lee lo que necesita criterio: redacción, coherencia con el
-   concepto, imágenes y diagramas. Cada hallazgo debe traer una cita textual
-   que se comprueba contra el PDF; lo que no se puede comprobar se descarta.
+Se audita solo con los criterios de la skill de auditoría (catálogo general y
+control de falsos positivos). El Motor ya no participa: sus reglas son las de
+fabricar los documentos y daban falsos positivos (se puede volver a activar con
+`usar_motor: true` en el perfil y `motor: true` en el vigía).
+
+1. **Revisión determinista:** código propio revisa lo que la skill pide sin
+   modelo: forma (Bloque 1), cuentas y tratamiento de IVA contra la Gobernanza
+   (Bloque 2) y los patrones fijos del catálogo. Es gratuita.
+2. **Revisión con Claude:** un modelo de inteligencia artificial (Claude, en
+   Amazon Bedrock) lee cada folio completo y revisa lo que necesita criterio:
+   redacción, coherencia con el concepto, imágenes y diagramas. Cada hallazgo
+   debe traer una cita textual que se comprueba contra el PDF; lo que no se
+   puede comprobar se descarta.
+3. **Corrección:** se reparan los hallazgos y se sube una versión nueva. Solo se
+   vuelve a revisar lo que cambió.
 4. **Excel oficial:** hallazgos, imágenes, errores masivos, folios, falsos
    positivos y comparativo entre versiones. Llega solo a la NAS.
 

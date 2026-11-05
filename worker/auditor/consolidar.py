@@ -1,4 +1,7 @@
-"""Consolidación: capa 1 + capa 2 → Excel oficial de auditoría.
+"""Consolidación: QA determinista de la skill + capa 2 → Excel oficial de auditoría.
+
+El Motor (capa 1) ya no entra salvo que el perfil diga `usar_motor: true`: sus reglas son las
+de fabricar los documentos, no las de la skill de auditoría, y daban falsos positivos.
 
 Formato acordado (ajustes vigentes al 9-oct-2026):
   HALLAZGOS   una fila por archivo con hallazgo. A–D fijas (CLIENTE INICIAL,
@@ -41,6 +44,7 @@ from openpyxl.utils import get_column_letter
 from openpyxl.utils.units import pixels_to_EMU
 
 from . import extraccion as EX
+from . import forma as FO
 from . import fuentes as FU
 from . import imagenes as IM
 from .perfil import P
@@ -246,21 +250,46 @@ def bitacora_visualizaciones(m: Dict[str, Any], bit: Dict[str, Dict[str, Any]], 
     return out
 
 
+# ---------------------------------------------------- QA determinista de la skill
+def _documento(nube: Nube, m: Dict[str, Any], sha: str) -> Optional[EX.Documento]:
+    """Texto que guardó la segunda revisión, de esta versión o de la previa."""
+    for version in filter(None, (m["version"], m.get("version_previa"))):
+        try:
+            raw = nube.s3.get_object(Bucket=nube.cfg.bucket,
+                                     Key=f"bedrock/textos/{m['lote']}/{version}/{sha}.json.gz")["Body"].read()
+            return EX.Documento.desde_dict(json.loads(gzip.decompress(raw)))
+        except Exception:  # noqa: BLE001
+            continue
+    return None
+
+
+def forma_vigente(nube: Nube, m: Dict[str, Any], archivos_ia: set,
+                  fichas: Dict[str, Dict[str, str]]) -> List[Dict[str, Any]]:
+    """Bloques 1 y 2 de la skill (forma, aritmética y cruce contra la Gobernanza), sin modelo.
+    Por documento solo lo que se revisó en esta versión (lo demás llega con arrastrar); el punto
+    14 (folio sin ENTREGABLE) siempre sobre todo el lote."""
+    out: List[Dict[str, Any]] = []
+    cache: Dict[str, Optional[EX.Documento]] = {}
+    for a in sorted(archivos_ia & set(m["archivos"])):
+        sha = m["archivos"][a]["sha256"]
+        if sha not in cache:
+            cache[sha] = _documento(nube, m, sha)
+        if cache[sha] is not None:
+            out += FO.revisar(cache[sha], a, fichas.get(a, {}))
+    out += FO.folios_sin_entregable(m["archivos"], fichas,
+                                    {n: i.get("proveedor", "") for n, i in m["archivos"].items()})
+    return out
+
+
 # ------------------------------------------------------------------ punto 33
 def _repetidos(nube: Nube, m: Dict[str, Any], archivos: Dict[str, Dict[str, Any]],
                folio_de: Dict[str, str]) -> List[Dict[str, Any]]:
     umbral = float(P().get("similitud_repetido", 0.9))
     textos: Dict[str, set] = {}
     for nombre, info in archivos.items():
-        for version in filter(None, (m["version"], m.get("version_previa"))):
-            try:
-                raw = nube.s3.get_object(Bucket=nube.cfg.bucket,
-                                         Key=f"bedrock/textos/{m['lote']}/{version}/{info['sha256']}.json.gz")["Body"].read()
-                doc = EX.Documento.desde_dict(json.loads(gzip.decompress(raw)))
-                textos[nombre] = EX.shingles(" ".join(p.texto for p in doc.paginas))
-                break
-            except Exception:  # noqa: BLE001
-                continue
+        doc = _documento(nube, m, info["sha256"])
+        if doc is not None:
+            textos[nombre] = EX.shingles(" ".join(p.texto for p in doc.paginas))
     por_prov: Dict[str, List[str]] = collections.defaultdict(list)
     for n in textos:
         por_prov[archivos[n].get("proveedor", "")].append(n)
@@ -764,7 +793,7 @@ def arrastrar(m: Dict[str, Any], previos: List[Dict[str, Any]], pendientes_prev:
     sin_cambio = set(m["archivos"]) - set(m.get("cambiados") or [])
     hs = [{**h, "arrastrado": True} for h in previos  # Motor e imágenes repetidas se recalculan aparte
           if h["archivo"] in sin_cambio and h["archivo"] not in archivos_ia
-          and h.get("origen") not in ("capa1", "imagenes", "revisora")]
+          and h.get("origen") not in ("capa1", "imagenes", "revisora", "expediente")]
     errores = [{"archivo": a, "error": f"pendiente desde la versión {m['version_previa']}", "arrastrado": True}
                for a in sorted(set(pendientes_prev) & sin_cambio - archivos_ia)]
     return hs, errores
@@ -866,8 +895,10 @@ def ejecutar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
     pref_c2 = prefijo_capa2(nube, m, tarea.get("intento"))  # intento vigente de la segunda revisión
     nombres = {Path(n).name: n for n in m["archivos"]}
 
+    fichas = {n: refs.ficha(n, i.get("proveedor", "")) for n, i in m["archivos"].items()}
+
     # 1. Recolectar
-    crudos_c1 = capa1_vigente(nube, m, nombres)
+    crudos_c1 = capa1_vigente(nube, m, nombres) if P().get("usar_motor", False) else []
     omitidos = collections.Counter(int(h["punto"]) for h in crudos_c1 if int(h.get("punto", 0)) in P().omitir_capa1)
     hs = [x for x in (_normalizar_capa1(h, nombres) for h in crudos_c1) if x]
     hs += _leer_prefijo(nube, f"{pref_c2}/hallazgos/")
@@ -883,6 +914,7 @@ def ejecutar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
     archivos_ia: set = set()  # los que pasaron por la segunda revisión en esta versión
     for o in nube.listar(f"{pref_c2}/archivos/"):
         archivos_ia.update(nube.leer_json(o["Key"]))
+    hs += forma_vigente(nube, m, archivos_ia, fichas)
 
     # 2. Arrastrar de la versión previa lo que no se volvió a auditar
     previos: List[Dict[str, Any]] = []
@@ -929,7 +961,6 @@ def ejecutar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
     descartados += desc_revisora
 
     # 3. Enriquecer, punto 33, deduplicar
-    fichas = {n: refs.ficha(n, i.get("proveedor", "")) for n, i in m["archivos"].items()}
     folio_de = {n: f.get("folio", "") for n, f in fichas.items()}
     hs += _repetidos(nube, m, m["archivos"], folio_de)
     for h in hs:

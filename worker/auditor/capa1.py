@@ -21,7 +21,7 @@ EXITO = {0, 1}  # 1 = el Motor encontró hallazgos bloqueantes: es un resultado 
 
 def ejecutar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, Any]:
     t0 = time.time()
-    paq = materializar(nube, tarea["manifiesto"], tarea["archivos"], dir_tarea)
+    paq = materializar(nube, tarea["manifiesto"], tarea["archivos"], dir_tarea, con_motor=True)
     salida = dir_tarea / "salida_capa1"
     opciones = tarea.get("opciones", {})
 

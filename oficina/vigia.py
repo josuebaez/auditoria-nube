@@ -43,7 +43,9 @@ import gobernanza as GOB
 import oficina as OF
 
 AQUI = Path(__file__).resolve().parent
-DEFECTOS = {"estabilidad_minutos": 10, "espera_folio_horas": 24, "min_pdfs": 100, "max_espera_horas": 12}
+# motor: correr también el Motor (capa 1). Por defecto no: se audita solo con la skill.
+DEFECTOS = {"estabilidad_minutos": 10, "espera_folio_horas": 24, "min_pdfs": 100, "max_espera_horas": 12,
+            "motor": False}
 
 
 def _ns(**k):
@@ -296,13 +298,21 @@ def atender_lote(of: Oficina, cliente: str, carpeta_cliente: Path, periodo: Path
     r = OF.cmd_subir(of, _ns(cliente=cliente, lote=lote, version=siguiente, pdfs=str(trabajo / "pdfs"),
                              periodo=lote, datos=str(trabajo / "datos"), version_previa=version))
     log(f"{lote}/{siguiente}: subidos {r['subidos']} PDF ({r['archivos']} en la versión, {n_plan} en el plan)")
-    r = OF.cmd_encolar(of, _ns(cliente=cliente, lote=lote, version=siguiente, capa="1", perfil=perfil))
-    log(f"{lote}/{siguiente}: primera revisión encolada ({r.get('pdfs', 0)} PDF)")
+    subidos = {p.relative_to(periodo).as_posix(): st["vistos"][p.relative_to(periodo).as_posix()]["mtime"]
+               for p in sel["listos"]}
     avisar(f"Auditando {lote} {siguiente.upper()}", f"{carpeta_cliente.name}: {len(nuevos)} PDF nuevos o cambiados")
-    # Sin tareas (p. ej. se volvió a guardar un PDF sin cambiar su contenido): pasa directo a la IA.
-    st.update(version=siguiente, fase="capa1", tareas_capa1=r.get("encoladas", 0),
-              subidos={p.relative_to(periodo).as_posix(): st["vistos"][p.relative_to(periodo).as_posix()]["mtime"]
-                       for p in sel["listos"]})
+    if cfg.get("motor"):
+        r = OF.cmd_encolar(of, _ns(cliente=cliente, lote=lote, version=siguiente, capa="1", perfil=perfil))
+        log(f"{lote}/{siguiente}: primera revisión (Motor) encolada ({r.get('pdfs', 0)} PDF)")
+        # Sin tareas (p. ej. se volvió a guardar un PDF sin cambiar su contenido): pasa directo a la IA.
+        st.update(version=siguiente, fase="capa1", tareas_capa1=r.get("encoladas", 0), subidos=subidos)
+        return
+    # Solo la skill: QA determinista y Claude, sin el Motor.
+    r = OF.cmd_encolar(of, _ns(cliente=cliente, lote=lote, version=siguiente, capa="2", perfil=perfil))
+    if not r.get("encoladas"):  # nada que mandar a la IA: el Excel sale directo de consolidar
+        OF.cmd_encolar(of, _ns(cliente=cliente, lote=lote, version=siguiente, capa="consolidar", perfil=perfil))
+    log(f"{lote}/{siguiente}: revisión con la skill encolada ({r.get('pdfs', 0)} PDF)")
+    st.update(version=siguiente, fase="capa2", subidos=subidos)
 
 
 def main() -> None:

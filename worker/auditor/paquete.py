@@ -74,9 +74,12 @@ def _seguro(miembro: tarfile.TarInfo, destino: Path) -> bool:
 
 
 def materializar(nube: Nube, manifiesto_key: str, archivos: List[str], dir_tarea: Path,
-                 con_referencias: bool = True) -> Paquete:
+                 con_referencias: bool = True, con_motor: bool = False) -> Paquete:
+    """`con_motor`: la tarea corre el Motor (capa 1), que debe ser la misma versión del paquete.
+    La revisión con la skill no lo usa."""
     m = leer_manifiesto(nube, manifiesto_key)
-    verificar_huella(m, nube.cfg.motor_dir)
+    if con_motor:
+        verificar_huella(m, nube.cfg.motor_dir)
 
     if dir_tarea.exists():
         shutil.rmtree(dir_tarea)
