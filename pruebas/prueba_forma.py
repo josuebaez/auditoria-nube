@@ -94,3 +94,16 @@ def test_folio_sin_entregable():
               "a/X - COMPLEMENTO1 - 8.pdf": {"folio": "8", "uuid": "u8"}}
     hs = FO.folios_sin_entregable(fichas, fichas, {k: "X" for k in fichas})
     assert [(h["punto"], h["archivo"], h["origen"]) for h in hs] == [(14, "a/X - COMPLEMENTO1 - 7.pdf", "expediente")]
+
+
+def test_excel_sin_caracteres_de_control(tmp_path):
+    """El texto en rojo (CellRichText) no pasa por el filtro de openpyxl: así falló agosto de EL&J."""
+    from openpyxl import Workbook, load_workbook
+    from openpyxl.cell.rich_text import CellRichText, TextBlock
+    from openpyxl.cell.text import InlineFont
+    from auditor import consolidar as C
+    wb = Workbook()
+    wb.active["A1"] = CellRichText("cita ", TextBlock(InlineFont(color="FFFF0000"), "en rojo"))
+    C._limpiar_libro(wb)
+    wb.save(tmp_path / "x.xlsx")
+    assert "en rojo" in str(load_workbook(tmp_path / "x.xlsx", rich_text=True).active["A1"].value)

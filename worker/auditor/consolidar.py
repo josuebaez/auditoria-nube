@@ -34,6 +34,7 @@ try:
 except ImportError:  # pragma: no cover
     import fitz
 from openpyxl import Workbook
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.cell.rich_text import CellRichText, TextBlock
 from openpyxl.cell.text import InlineFont
 from openpyxl.drawing.image import Image as XLImage
@@ -102,6 +103,24 @@ def _normalizar_capa1(h: Dict[str, Any], nombres: Dict[str, str]) -> Optional[Di
         "contraste": h.get("contraste", ""), "porque": h.get("porque", ""),
         "accion": ACCION_MOTOR.get(punto_motor, ""), "folio": h.get("folio", ""),
     }
+
+
+def _limpiar_libro(wb) -> None:
+    """Quita los caracteres de control que traen algunos PDF (y las citas tomadas de ellos):
+    Excel no los admite y el libro no se podría guardar."""
+    for ws in wb.worksheets:
+        for fila in ws.iter_rows():
+            for c in fila:
+                v = c.value
+                if isinstance(v, str) and ILLEGAL_CHARACTERS_RE.search(v):
+                    c.value = ILLEGAL_CHARACTERS_RE.sub("", v)
+                elif isinstance(v, CellRichText):
+                    for b in v:
+                        if isinstance(b, TextBlock) and ILLEGAL_CHARACTERS_RE.search(b.text):
+                            b.text = ILLEGAL_CHARACTERS_RE.sub("", b.text)
+                    if any(isinstance(b, str) and ILLEGAL_CHARACTERS_RE.search(b) for b in v):
+                        c.value = CellRichText(*[ILLEGAL_CHARACTERS_RE.sub("", b) if isinstance(b, str) else b
+                                                 for b in v])
 
 
 def _dedupe(hs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -695,6 +714,7 @@ def excel_revision(ruta: Path, m: Dict[str, Any], por_revisar: List[Dict[str, An
     for i, p in enumerate(puntos, 1):
         li.cell(row=i, column=4, value=p)
     li.sheet_state = "hidden"
+    _limpiar_libro(wb)
     wb.save(ruta)
 
 
@@ -1038,6 +1058,7 @@ def ejecutar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
         "fuentes": {n: f.archivos for n, f in fuentes.items() if f.hay_datos},
     }
     _hoja_info(wb, m, nube, fuentes, resumen)
+    _limpiar_libro(wb)
     wb.save(salida)
     claves = [
         nube.subir(salida, f"{pref}/consolidado/{nombre_xlsx}"),
