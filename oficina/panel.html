@@ -64,14 +64,6 @@
   h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-secondary);
        font-weight: 600; margin: 28px 0 10px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   .tarjeta { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
-  .rejilla { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); }
-  .kpi .etq { font-size: 13px; color: var(--text-secondary); }
-  .kpi .valor { font-size: 32px; font-weight: 650; letter-spacing: -0.02em; margin: 2px 0 6px;
-                font-variant-numeric: tabular-nums; }
-  .kpi .valor small { font-size: 15px; font-weight: 500; color: var(--text-muted); }
-  .kpi .nota { font-size: 12.5px; color: var(--text-muted); }
-  .medidor { height: 8px; background: var(--track); border-radius: 4px; overflow: hidden; margin: 8px 0 6px; }
-  .medidor > i { display: block; height: 100%; border-radius: 4px; background: var(--accent); }
   .estado { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; white-space: nowrap;
             text-transform: none; letter-spacing: 0; padding: 2px 10px 2px 8px; border-radius: 999px;
             border: 1px solid var(--border); background: var(--surface-1); color: var(--text-secondary); }
@@ -118,6 +110,7 @@
   .num { text-align: right; font-variant-numeric: tabular-nums; }
   .barra { width: 100%; min-width: 120px; height: 8px; background: var(--track); border-radius: 4px; overflow: hidden; }
   .barra > i { display: block; height: 100%; background: var(--accent); border-radius: 4px; }
+  td .barra { margin-top: 4px; min-width: 90px; height: 6px; }
   .vacio { color: var(--text-muted); font-size: 13.5px; padding: 6px 0; }
   .alertas { list-style: none; margin: 0; padding: 0; }
   .alertas li { display: flex; gap: 10px; align-items: flex-start; padding: 8px 0; border-bottom: 1px solid var(--border); font-size: 13.5px; }
@@ -145,11 +138,12 @@
   </header>
   <div class="error-carga" id="error"></div>
 
-  <div id="clientes"></div>
-
   <h2>Vigía de Drive <span class="estado" id="vigia-estado"><span class="punto"></span><span>—</span></span>
       <span class="sub" id="vigia-raiz" style="text-transform:none;letter-spacing:0;font-weight:400"></span></h2>
   <div class="lotes" id="vigia"></div>
+
+  <h2>Gasto por empresa</h2>
+  <div class="tarjeta tabla-scroll"><table id="clientes"></table></div>
 
   <h2>Alertas</h2>
   <div class="tarjeta"><ul class="alertas" id="alertas"></ul></div>
@@ -174,22 +168,21 @@ function estadoChip(el, clase, texto) {
   el.querySelector("span:last-child").textContent = texto;
 }
 
-// Medidor contra un límite: azul en uso normal; el estado (con texto) solo al acercarse al tope.
-function medidor(valor, limite) {
+// Gasto contra su límite en una celda: barra delgada; color y texto solo al acercarse al tope.
+function contraLimite(valor, limite) {
   const pct = limite ? Math.min(100, (valor / limite) * 100) : 0;
   const color = pct >= 90 ? "var(--critical)" : pct >= 70 ? "var(--warning)" : "var(--accent)";
-  const nota = pct >= 90 ? `<span class="mal">● ${pct.toFixed(0)} % del límite</span>`
-             : pct >= 70 ? `<span class="aviso">● ${pct.toFixed(0)} % del límite</span>`
-             : `${pct.toFixed(0)} % del límite de ${usd(limite, 0)}`;
-  return `<div class="medidor" title="${pct.toFixed(1)} % de ${usd(limite, 0)}"><i style="width:${pct}%;background:${color}"></i></div><div class="nota">${nota}</div>`;
+  const clase = pct >= 90 ? "mal" : pct >= 70 ? "aviso" : "";
+  return `<div class="${clase}">${usd(valor)} <span class="sub">/ ${usd(limite, 0)}</span></div>
+    <div class="barra" title="${pct.toFixed(1)} % del límite"><i style="width:${pct}%;background:${color}"></i></div>`;
 }
 
 // Máquinas de ESTA empresa (las de toda la cuenta van en «Máquinas encendidas»).
 function maquinasCliente(c) {
   const t = c.trabajadores_corriendo || 0, e = c.trabajadores_esperando || 0;
-  if (t) return `<span class="ok">● ${t} máquina(s) trabajando para esta empresa</span>${e ? ` · ${e} en espera` : ""}`;
-  if (e) return `<span class="aviso">● ${e} tarea(s) esperando máquina</span>`;
-  return (c.en_cola || 0) ? `<span class="aviso">● en fila: aún sin máquina asignada</span>` : "Sin máquinas trabajando";
+  if (t) return `<span class="ok">● ${t} máquina(s)</span>${e ? ` · ${e} en espera` : ""}`;
+  if (e) return `<span class="aviso">● ${e} esperando máquina</span>`;
+  return (c.en_cola || 0) ? `<span class="aviso">● en fila</span>` : "—";
 }
 
 // Un lote con etapa abierta está «en proceso» si su empresa tiene máquina; si no, «en fila».
@@ -202,25 +195,28 @@ function situacion(x, clientes) {
   return `<span class="estado"><span class="punto" style="background:var(--accent)"></span><span>Esperando a la IA</span></span>`;
 }
 
+// Una fila por empresa; las que no tienen nada en curso ni gasto hoy van atenuadas.
 function pintarClientes(d) {
-  $("clientes").innerHTML = (d.clientes || []).map((c) => `
-    <h2>${esc(c.nombre)} <span class="chip">${esc(c.cliente)}</span>
-      ${c.corte ? `<span class="estado mal"><span class="punto"></span><span>Corte de gasto activo</span></span>` : ""}</h2>
-    <div class="rejilla">
-      <div class="tarjeta kpi"><div class="etq">Gasto de IA hoy</div>
-        <div class="valor">${usd(c.hoy_usd)}</div>${medidor(c.hoy_usd || 0, c.limite_diario)}</div>
-      <div class="tarjeta kpi"><div class="etq">Gasto de IA en el mes</div>
-        <div class="valor">${usd(c.mes_usd)}</div>${medidor(c.mes_usd || 0, c.limite_mensual)}</div>
-      <div class="tarjeta kpi"><div class="etq">Costo por documento</div>
-        <div class="valor">${usd(c.usd_por_pdf, 3)} <small>USD</small></div>
-        <div class="nota">${(c.pdfs_mes || 0).toLocaleString("es-MX")} PDF revisados por la IA este mes</div></div>
-      <div class="tarjeta kpi"><div class="etq">Tareas</div>
-        <div class="valor">${(c.en_cola || 0) + (c.en_proceso || 0)} <small>en cola o en proceso</small></div>
-        <div class="nota">${c.fallidas ? `<span class="mal">● ${c.fallidas} fallida(s)</span> · ` : ""}${maquinasCliente(c)}</div></div>
-    </div>`).join("") || `<div class="vacio">Sin clientes configurados.</div>`;
+  const cs = d.clientes || [];
+  $("clientes").innerHTML = cs.length ? `<tr><th>Empresa</th><th style="width:22%">Gasto de IA hoy</th>
+      <th style="width:22%">Gasto de IA en el mes</th><th class="num">USD por doc</th><th class="num">Tareas</th><th>Máquinas</th></tr>` +
+    cs.map((c) => {
+      const tareas = (c.en_cola || 0) + (c.en_proceso || 0);
+      const activa = tareas || c.trabajadores_corriendo || c.hoy_usd || c.corte || c.fallidas;
+      return `<tr style="${activa ? "" : "opacity:.5"}">
+        <td><b>${esc(c.nombre)}</b> <span class="chip">${esc(c.cliente)}</span>
+          ${c.corte ? `<div class="mal">● Corte de gasto activo</div>` : ""}</td>
+        <td>${contraLimite(c.hoy_usd || 0, c.limite_diario)}</td>
+        <td>${contraLimite(c.mes_usd || 0, c.limite_mensual)}</td>
+        <td class="num" title="${(c.pdfs_mes || 0).toLocaleString("es-MX")} PDF este mes">${usd(c.usd_por_pdf, 3)}</td>
+        <td class="num">${tareas}${c.fallidas ? ` <span class="mal">· ${c.fallidas} fallida(s)</span>` : ""}</td>
+        <td>${maquinasCliente(c)}</td></tr>`;
+    }).join("")
+    : `<tr><td class="vacio">Sin clientes configurados.</td></tr>`;
 }
 
-const PASOS = ["Documentos en Drive", "1ª revisión · Motor", "2ª revisión · IA", "Excel listo"];
+// Sin el Motor el lote pasa de «subido» directo a la IA; con el Motor (motor: true) el paso 1 es su revisión.
+const PASOS = ["Documentos en Drive", "Subidos a AWS", "Revisión con IA", "Excel listo"];
 function pasoActual(x) {
   if (x.fase === "listo") return x.nuevos ? 0 : 4;          // listo; si llegó algo nuevo vuelve a empezar
   if (x.fase === "capa1") return 1;
