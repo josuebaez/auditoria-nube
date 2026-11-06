@@ -328,3 +328,55 @@ def test_saturada_se_repite_sin_cobrar_y_otro_error_no(nube, tmp_path, monkeypat
     nube.bedrock_rt.invoke_model = falla
     _enviar(nube, _tarea("enviar-L1-v01-222"), tmp_path)
     assert nube.bedrock_rt.llamadas == 2                          # un solo intento: pudo cobrarse
+
+
+def _salida(nube: Nube, tarea: dict) -> list:
+    key = capa2._salida_bajo_demanda(nube, {"lote": LOTE, "version": VER}, tarea["task_id"])
+    return [json.loads(x) for x in nube.s3.get_object(Bucket=BUCKET, Key=key)["Body"].read().decode().splitlines() if x]
+
+
+def test_tarea_que_muere_no_pierde_lo_pagado(nube, tmp_path):
+    """El trabajo muere antes de juntar las respuestas: el reintento no vuelve a pagar las ya recibidas."""
+    _preparar(nube, 5)
+    normal, vivas = nube.bedrock_rt.invoke_model, {"n": 3}
+
+    def muere(**k):
+        if not vivas["n"]:
+            raise SystemExit("Batch mató la tarea por tiempo")
+        vivas["n"] -= 1
+        return normal(**k)
+
+    nube.bedrock_rt.invoke_model = muere
+    with pytest.raises(SystemExit):
+        _enviar(nube, _tarea(), tmp_path)
+    assert nube.bedrock_rt.llamadas == 3
+    nube.bedrock_rt.invoke_model = normal
+    _enviar(nube, _tarea(), tmp_path)
+    assert nube.bedrock_rt.llamadas == 5                          # solo las 2 que faltaban
+    assert all("modelOutput" in r for r in _salida(nube, _tarea()))
+
+
+def test_tope_diario_deja_pendientes_sin_insistir(nube, tmp_path, monkeypatch):
+    monkeypatch.setattr(capa2.time, "sleep", lambda s: None)
+    _preparar(nube, 30)
+
+    def agotada(**_):
+        nube.bedrock_rt.llamadas += 1
+        raise Exception("An error occurred (ThrottlingException) when calling the InvokeModel operation "
+                        "(reached max retries: 0): Too many tokens per day, please wait before trying again.")
+
+    nube.bedrock_rt.invoke_model = agotada
+    _enviar(nube, _tarea(), tmp_path)
+    assert nube.bedrock_rt.llamadas <= 8                          # a lo más las que ya iban en curso
+    salida = _salida(nube, _tarea())
+    assert len(salida) == 30 and all("error" in r for r in salida)
+    assert not nube.listar(capa2._salida_bajo_demanda(nube, {"lote": LOTE, "version": VER}, "enviar-L1-v01-111")
+                           + ".partes/")                         # rechazadas: nada que conservar
+
+
+def test_sin_tiempo_cierra_con_pendientes(nube, tmp_path, monkeypatch):
+    monkeypatch.setattr(capa2, "ENVIO_MAX_MINUTOS", -1)
+    _preparar(nube, 4)
+    _enviar(nube, _tarea(), tmp_path)
+    assert nube.bedrock_rt.llamadas == 0
+    assert all("se acabó el tiempo" in r["error"]["errorMessage"] for r in _salida(nube, _tarea()))

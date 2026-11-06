@@ -24,6 +24,7 @@ import hashlib
 import json
 import math
 import re
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -39,6 +40,8 @@ from .referencias import Referencias
 
 TOKENS_POR_IMAGEN = 1500
 SATURADA_INTENTOS = 20  # rechazos por saturación (gratuitos) que se toleran por llamada
+TOPE_DIARIO = "tokens per day"  # Bedrock agotó el cupo diario de la cuenta: no tiene caso insistir hoy
+ENVIO_MAX_MINUTOS = 200  # el trabajo de Batch muere a las 4 h; se cierra antes con lo que haya
 CHARS_POR_TOKEN = 3.5
 
 
@@ -546,24 +549,49 @@ def _bajo_demanda(nube: Nube, m: Dict[str, Any], tarea: Dict[str, Any], entradas
             lineas += [x for x in nube.s3.get_object(Bucket=nube.cfg.bucket, Key=key)["Body"].read()
                        .decode("utf-8").splitlines() if x.strip()]
         lineas = list(_sin_repetidos(lineas, set()))
+        # Cada respuesta se guarda en cuanto llega: si la máquina o el trabajo mueren a media corrida,
+        # el reintento solo pide las que faltan y lo ya pagado no se pierde.
+        partes = f"{key_out}.partes/"
+        guardadas = {o["Key"] for o in nube.listar(partes)}
+        limite = time.time() + float(P().get("envio_max_minutos", ENVIO_MAX_MINUTOS)) * 60
+        tope_diario = threading.Event()
+
+        def _pendiente(reg: Dict[str, Any], motivo: str) -> str:
+            # Rechazada o sin intentar: no se cobró; queda pendiente para la versión siguiente.
+            return json.dumps({"recordId": reg["recordId"], "error": {"errorMessage": motivo}}, ensure_ascii=False)
 
         def _uno(linea: str) -> str:
             reg = json.loads(linea)
+            parte = partes + hashlib.sha1(reg["recordId"].encode("utf-8")).hexdigest() + ".json"
+            if parte in guardadas:
+                return nube.s3.get_object(Bucket=nube.cfg.bucket, Key=parte)["Body"].read().decode("utf-8")
             for intento in range(SATURADA_INTENTOS):
+                if tope_diario.is_set():
+                    return _pendiente(reg, "sin enviar: se agotó el cupo diario de tokens de la cuenta")
+                if time.time() > limite:
+                    return _pendiente(reg, "sin enviar: se acabó el tiempo de la tarea")
                 nube.turno_modelo()
                 try:
                     r = nube.bedrock_rt.invoke_model(modelId=nube.cfg.modelo_id, body=json.dumps(reg["modelInput"]),
                                                      contentType="application/json", accept="application/json")
-                    return json.dumps({"recordId": reg["recordId"], "modelOutput": json.loads(r["body"].read())},
-                                      ensure_ascii=False)
+                    salida = json.dumps({"recordId": reg["recordId"], "modelOutput": json.loads(r["body"].read())},
+                                        ensure_ascii=False)
                 except Exception as e:  # noqa: BLE001
                     # Saturada: Bedrock la rechazó sin procesarla (no se cobra); se repite con otro
-                    # turno. Cualquier otro error no se reintenta: la llamada pudo haberse cobrado.
-                    if "ThrottlingException" in str(e) and intento + 1 < SATURADA_INTENTOS:
-                        time.sleep(60 - time.time() % 60)
-                        continue
-                    return json.dumps({"recordId": reg["recordId"], "error": {"errorMessage": str(e)}},
-                                      ensure_ascii=False)
+                    # turno, salvo que sea el tope diario. Cualquier otro error no se reintenta: la
+                    # llamada pudo haberse cobrado.
+                    if "ThrottlingException" in str(e):
+                        if TOPE_DIARIO in str(e).lower():
+                            tope_diario.set()
+                            return _pendiente(reg, str(e))
+                        if intento + 1 < SATURADA_INTENTOS:
+                            time.sleep(60 - time.time() % 60)
+                            continue
+                        return _pendiente(reg, str(e))
+                    salida = json.dumps({"recordId": reg["recordId"], "error": {"errorMessage": str(e)}},
+                                        ensure_ascii=False)
+                nube.escribir_bytes(parte, salida.encode("utf-8"), "application/json")
+                return salida
             raise AssertionError("inalcanzable")
 
         # Las llamadas esperan turno (nube.turno_modelo): la cuota es de la cuenta, no de la máquina.
