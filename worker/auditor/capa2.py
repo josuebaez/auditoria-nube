@@ -634,7 +634,8 @@ def _bajo_demanda(nube: Nube, m: Dict[str, Any], tarea: Dict[str, Any], entradas
                          "version": m["version"], "manifiesto": tarea["manifiesto"], "job": nombre,
                          "salida": salida, "lotes": False, "registrado": False, "intento": intento,
                          "cliente": nube.cfg.cliente, "perfil": tarea.get("perfil"),
-                         "escalada": tarea.get("escalada", False), "cuenta_como": tarea.get("cuenta_como")},
+                         "escalada": tarea.get("escalada", False), "entrada": tarea.get("entrada"),
+                         "cuenta_como": tarea.get("cuenta_como")},
                   dir_tarea)
     rec["metricas"].update({"registros": total, "modo": "bajo_demanda"})
     return rec
@@ -710,6 +711,9 @@ def recoger(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, Any
     # Documentos que llevaba el trabajo: los que no tengan respuesta quedan como "no analizados" en vez
     # de perderse. Bajo demanda se mandan todos los del mapa.
     esperados = set(_leer_json_o(nube, tarea["ids"], [])) if tarea.get("ids") else (set() if lotes else set(mapa))
+    if tarea.get("escalada"):  # la segunda opinión solo llevaba los folios escalados; los demás ya se recogieron
+        esperados = {json.loads(x)["recordId"] for x in nube.s3.get_object(Bucket=nube.cfg.bucket, Key=tarea["entrada"])
+                     ["Body"].read().decode("utf-8").splitlines() if x.strip()}
     if not salidas and not esperados:
         raise PaqueteRechazado(f"el trabajo {tarea['job']} terminó en «{estado}» sin archivos de salida")
 

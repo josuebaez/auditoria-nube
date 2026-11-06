@@ -451,3 +451,16 @@ def test_motivo_para_escalar():
     assert "confianza" in capa2._motivo_escalar(esc, "r1", [{"punto": 25}])           # sin calificar = dudoso
     assert "26" in capa2._motivo_escalar(esc, "r1", [{"punto": 26, "confianza": "alta"}])
     assert capa2._motivo_escalar(esc, "r1", [{"punto": 25, "confianza": "Alta"}]) == ""
+
+
+def test_escalamiento_parcial_no_deja_pendientes_a_los_que_no_subieron(nube, tmp_path, monkeypatch):
+    _perfil_escalamiento(monkeypatch, muestra=0.5)
+    nube.bedrock_rt = RuntimePorModelo()
+    _preparar_con_mensaje(nube, 10)
+    _enviar(nube, _tarea(), tmp_path)
+    t2 = _cola(nube)[0]
+    subieron = len(nube.s3.get_object(Bucket=BUCKET, Key=t2["entrada"])["Body"].read().decode().splitlines())
+    assert 0 < subieron < 10
+    _enviar(nube, t2, tmp_path)
+    errores = [o["Key"] for o in nube.listar(f"resultados/{LOTE}/{VER}/") if "/errores/" in o["Key"]]
+    assert errores and all(nube.leer_json(k) == [] for k in errores)
