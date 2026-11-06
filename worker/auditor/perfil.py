@@ -170,11 +170,14 @@ class Perfil:
                 fuentes += f"\nFUENTE «{nombre}»:\n{f['instrucciones'].strip()}\n"
         excl = "\n".join(f"{i}. {x}" for i, x in enumerate(self.datos.get("exclusiones", []), start=1))
         extra = (self.datos.get("instrucciones") or "").strip()
-        return PLANTILLA_SISTEMA.format(
+        texto = PLANTILLA_SISTEMA.format(
             id=self.datos["id"], version=self.datos["version"], puntos="\n".join(lineas),
             visuales=", ".join(str(x) for x in self.puntos_visuales) or "ninguno",
             fuentes=fuentes, exclusiones=excl or "(ninguna)",
             instrucciones=("\n" + extra + "\n") if extra else "")
+        if (self.datos.get("escalamiento") or {}).get("activo"):  # el ruteo lee la confianza de cada hallazgo
+            texto = texto.replace('"accion": "..."}', '"accion": "...", "confianza": "alta"}')
+        return texto
 
     # ------------------------------------------------------------ validar
     def problemas(self) -> List[str]:

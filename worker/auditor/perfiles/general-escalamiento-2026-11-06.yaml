@@ -1,0 +1,28 @@
+# Variante del perfil con capturas que audita con dos modelos (escalamiento):
+#   1. el modelo rápido revisa todos los folios y califica su confianza en cada hallazgo;
+#   2. el modelo profundo da la segunda opinión solo en los folios con hallazgos dudosos, con
+#      hallazgos en puntos de criterio o en la muestra de control.
+# Modelos disponibles hoy en la cuenta (Bedrock): Haiku 4.5 y Opus 4.6. Con Claude Platform on AWS
+# se cambian por Haiku 5.5 y Opus 5.5 sin tocar el código.
+id: general-escalamiento
+version: "2026-11-06"
+extiende: general-con-capturas@2026-10-15
+descripcion: "Catálogo general con capturas · dos modelos: rápido para todos, profundo para los dudosos"
+
+escalamiento:
+  activo: true
+  rapido:
+    modelo: global.anthropic.claude-haiku-4-5-20251001-v1:0
+    precios: {entrada: 1.0, salida: 5.0}        # USD por millón de tokens
+    llamadas_minuto: 10                          # cuota de la cuenta para este modelo
+  profundo:
+    modelo: global.anthropic.claude-opus-4-6-v1
+    precios: {entrada: 5.0, salida: 25.0}
+    llamadas_minuto: 5
+  puntos_dificiles: [26, 37, 38, 39, 40, 43]     # congruencia, personalización, evidencia, credibilidad, espejo
+  muestra_control: 0.10                          # folios sin dudas que suben igual, para medir lo que se escapa
+
+agregar:
+  instrucciones: |
+    Agrega a cada hallazgo "confianza": "alta" | "media" | "baja". «alta» solo cuando la evidencia es
+    inequívoca y no depende de interpretación; si dudas entre marcarlo o descartarlo, usa «media» o «baja».

@@ -98,6 +98,14 @@ qué versión usará cada cliente.
 `general-con-capturas` es el mismo mecanismo aplicado a un auditor: hereda todo y
 solo cambia el formato a capturas insertadas.
 
+`general-escalamiento` (prueba) hereda de `general-con-capturas` y audita con dos
+modelos. Un modelo rápido revisa todos los folios y califica su confianza en cada
+hallazgo. Un modelo profundo da la segunda opinión, con lo que propuso el rápido,
+solo en los folios con hallazgos de confianza no alta, con hallazgos en los
+`puntos_dificiles` o en la `muestra_control`. Lo que decide el profundo reemplaza
+lo del rápido en esos folios. Cada hallazgo guarda qué modelo lo decidió, y en
+`resultados/<lote>/<versión>/capa2/.../escalamiento/` queda por qué subió cada folio.
+
 ## Clientes nuevos
 
 Después de agregar un cliente en `terraform.tfvars` y correr `terraform apply`:

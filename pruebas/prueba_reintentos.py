@@ -380,3 +380,74 @@ def test_sin_tiempo_cierra_con_pendientes(nube, tmp_path, monkeypatch):
     _enviar(nube, _tarea(), tmp_path)
     assert nube.bedrock_rt.llamadas == 0
     assert all("se acabó el tiempo" in r["error"]["errorMessage"] for r in _salida(nube, _tarea()))
+
+
+# ------------------------------------------------------ escalamiento de modelos
+class RuntimePorModelo(RuntimeSimulado):
+    def __init__(self):
+        super().__init__()
+        self.modelos = []
+
+    def invoke_model(self, modelId, **k):
+        self.modelos.append(modelId)
+        return super().invoke_model(**k)
+
+
+def _perfil_escalamiento(monkeypatch, muestra: float):
+    from auditor import perfil as PF
+    datos = json.loads(json.dumps(PF.cargar("general-escalamiento@2026-11-06").datos))
+    datos["escalamiento"]["muestra_control"] = muestra
+    monkeypatch.setattr(PF, "_ACTIVO", PF.Perfil(datos))
+    return datos["escalamiento"]
+
+
+def _preparar_con_mensaje(nube: Nube, registros: int) -> None:
+    m = {"lote": LOTE, "version": VER}
+    lineas, mapa = [], {}
+    for i in range(registros):
+        rid = f"r{i:05d}"
+        lineas.append(json.dumps({"recordId": rid, "modelInput": {
+            "messages": [{"role": "user", "content": [{"type": "text", "text": f"ARCHIVO: doc{i}.pdf"}]}]}}))
+        mapa[rid] = {"archivo": f"doc{i}.pdf", "sha256": rid, "tokens_estimados": 1000}
+    nube.escribir_bytes(f"{capa2._pref_bedrock(m, 'entrada')}/t1.jsonl", ("\n".join(lineas) + "\n").encode())
+    nube.escribir_json(f"{capa2._pref_bedrock(m, 'mapas')}/t1.json", mapa)
+
+
+def _cola(nube: Nube) -> list:
+    msgs = nube.sqs.receive_message(QueueUrl=nube.cfg.cola_tareas, MaxNumberOfMessages=10).get("Messages", [])
+    return [json.loads(x["Body"]) for x in msgs]
+
+
+def test_escalamiento_segunda_opinion_y_luego_consolida(nube, tmp_path, monkeypatch):
+    esc = _perfil_escalamiento(monkeypatch, muestra=1.0)      # todos los folios suben
+    nube.bedrock_rt = RuntimePorModelo()
+    _preparar_con_mensaje(nube, 3)
+    _enviar(nube, _tarea(), tmp_path)
+    assert nube.bedrock_rt.modelos == [esc["rapido"]["modelo"]] * 3
+    tareas = _cola(nube)
+    assert [t["tipo"] for t in tareas] == ["capa2_enviar"] and tareas[0]["escalada"]  # aún no consolida
+    _enviar(nube, tareas[0], tmp_path)
+    assert nube.bedrock_rt.modelos[3:] == [esc["profundo"]["modelo"]] * 3
+    entrada = nube.s3.get_object(Bucket=BUCKET, Key=tareas[0]["entrada"])["Body"].read().decode()
+    assert "SEGUNDA OPINIÓN" in entrada
+    assert [t["tipo"] for t in _cola(nube)] == ["consolidar"]
+    _enviar(nube, tareas[0], tmp_path)                        # reintento: ni paga ni consolida otra vez
+    assert len(nube.bedrock_rt.modelos) == 6 and _cola(nube) == []
+
+
+def test_escalamiento_sin_dudas_consolida_directo(nube, tmp_path, monkeypatch):
+    esc = _perfil_escalamiento(monkeypatch, muestra=0.0)
+    nube.bedrock_rt = RuntimePorModelo()
+    _preparar_con_mensaje(nube, 3)
+    _enviar(nube, _tarea(), tmp_path)
+    assert set(nube.bedrock_rt.modelos) == {esc["rapido"]["modelo"]}
+    assert [t["tipo"] for t in _cola(nube)] == ["consolidar"]
+
+
+def test_motivo_para_escalar():
+    esc = {"puntos_dificiles": [26, 38], "muestra_control": 0}
+    assert capa2._motivo_escalar(esc, "r1", []) == ""
+    assert "confianza" in capa2._motivo_escalar(esc, "r1", [{"punto": 25, "confianza": "media"}])
+    assert "confianza" in capa2._motivo_escalar(esc, "r1", [{"punto": 25}])           # sin calificar = dudoso
+    assert "26" in capa2._motivo_escalar(esc, "r1", [{"punto": 26, "confianza": "alta"}])
+    assert capa2._motivo_escalar(esc, "r1", [{"punto": 25, "confianza": "Alta"}]) == ""

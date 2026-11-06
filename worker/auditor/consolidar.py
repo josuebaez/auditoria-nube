@@ -594,6 +594,13 @@ def _hoja_folios(wb, refs: Referencias, m: Dict[str, Any], conteo: Dict[str, int
     return fila - 1
 
 
+def _modelos(nube: Nube) -> str:
+    esc = P().get("escalamiento") or {}
+    if not esc.get("activo"):
+        return nube.cfg.modelo_id
+    return f"{esc['rapido']['modelo']} (todos) → {esc['profundo']['modelo']} (segunda opinión)"
+
+
 def _hoja_info(wb, m: Dict[str, Any], nube: Nube, fuentes: Dict[str, Any], resumen: Dict[str, Any]) -> None:
     ws = wb.create_sheet("INFO")
     filas = [
@@ -601,7 +608,7 @@ def _hoja_info(wb, m: Dict[str, Any], nube: Nube, fuentes: Dict[str, Any], resum
         ("Cliente", nube.cfg.cliente_nombre), ("Lote / versión", f"{m['lote']} / {m['version']}"),
         ("Versión previa", m.get("version_previa") or "—"),
         ("Intento de la segunda revisión", resumen.get("intento_capa2") or "—"), ("Motor (huella)", m.get("motor_huella", "")),
-        ("Modelo", nube.cfg.modelo_id), ("Generado (UTC)", dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M")),
+        ("Modelo", _modelos(nube)), ("Generado (UTC)", dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M")),
         ("Archivos / folios", f"{resumen['archivos']} / {resumen['folios']}"),
         ("Hallazgos / masivos", f"{resumen['hallazgos']} / {resumen['masivos']}"),
     ]

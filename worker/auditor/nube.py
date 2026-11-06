@@ -176,16 +176,18 @@ class Nube:
         self.ddb.update_item(TableName=self.cfg.tabla, Key=self._k("TAREA", task_id),
                              UpdateExpression=expr, ExpressionAttributeValues=valores)
 
-    def turno_modelo(self) -> None:
+    def turno_modelo(self, modelo: str = "", tope: Optional[int] = None) -> None:
         """Espera turno para una llamada a Claude. La cuota de llamadas por minuto es de toda la
         cuenta: un contador por minuto en la tabla de control, compartido por todas las máquinas y
-        empresas. Sin cuota configurada (MODELO_LLAMADAS_MINUTO=0) no espera."""
-        tope = self.cfg.llamadas_minuto
+        empresas. Sin cuota configurada (MODELO_LLAMADAS_MINUTO=0) no espera. Con `modelo`, el
+        contador es el de ese modelo (cada modelo tiene su propia cuota en Bedrock)."""
+        tope = self.cfg.llamadas_minuto if tope is None else tope
         while tope > 0:
             minuto = int(time.time() // 60)
+            sk = f"{modelo}#{minuto}" if modelo else str(minuto)
             try:
                 self.ddb.update_item(
-                    TableName=self.cfg.tabla, Key={"pk": {"S": "CUPO#cuenta"}, "sk": {"S": str(minuto)}},
+                    TableName=self.cfg.tabla, Key={"pk": {"S": "CUPO#cuenta"}, "sk": {"S": sk}},
                     UpdateExpression="ADD n :uno SET expira = :x",
                     ConditionExpression="attribute_not_exists(n) OR n < :tope",
                     ExpressionAttributeValues={":uno": {"N": "1"}, ":tope": {"N": str(tope)},
