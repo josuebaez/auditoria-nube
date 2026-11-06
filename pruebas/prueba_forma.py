@@ -107,3 +107,73 @@ def test_excel_sin_caracteres_de_control(tmp_path):
     C._limpiar_libro(wb)
     wb.save(tmp_path / "x.xlsx")
     assert "en rojo" in str(load_workbook(tmp_path / "x.xlsx", rich_text=True).active["A1"].value)
+
+
+# ----------------------------------------------- cruces exactos de los Bloques 3 a 5
+COMP = "PROV A/PROV A - COMPLEMENTO1 - 101 - 1a2b3c4d.pdf"  # sin el punto 22 del ENTREGABLE
+FICHA2 = {**FICHA, "fecha": "2026-05-04", "proveedor": "GRUPO MERCH CIMA INTERNACIONAL, S.A. de C.V.",
+          "rfc_emisor": "GMC010101AB1", "cliente_final": "SOLCASPER", "rfc_receptor": "SOL161206DI7",
+          "concepto": "Consultoría administrativa Mayo 2026"}
+
+
+def test_fechas_imposibles_y_fuera_del_periodo():
+    hs = FO.revisar(_doc("PERIODO AMPARADO\nel mes de mayo de 2028",
+                         "Visita del lunes 26 de mayo de 2026 y del 31 de abril de 2026",
+                         "Turnos de 30 horas diarias", "Vigencia del contrato hasta mayo de 2027"), COMP, FICHA2)
+    defectos = sorted((h["punto"], h["defecto"]) for h in hs)
+    assert (28, "fecha en un año posterior al CFDI") in defectos           # 2028
+    assert (40, "día de la semana no corresponde a la fecha") in defectos  # el 26-may-2026 es martes
+    assert (40, "fecha inexistente") in defectos                           # 31 de abril
+    assert (40, "más de 24 horas al día") in defectos
+    assert not any("2027" in h["cita"] for h in hs)                        # vigencia: fecha futura válida
+
+
+def test_periodo_de_otro_anio():
+    hs = FO.revisar(_doc("PERIODO\nmayo de 2025"), COMP, FICHA2)
+    assert [h["punto"] for h in hs] == [28]
+    enero = {**FICHA2, "fecha": "2026-01-10"}
+    assert FO.revisar(_doc("Periodo: diciembre de 2025"), COMP, enero) == []  # factura de enero por diciembre
+
+
+def test_tipo_de_sociedad():
+    hs = FO.revisar(_doc("Prestado por GRUPO MERCH CIMA INTERNACIONAL, S. de R.L. de C.V."), COMP, FICHA2)
+    assert [h["punto"] for h in hs] == [29]
+    assert FO.revisar(_doc("GRUPO MERCH CIMA INTERNACIONAL, S.A. DE C.V."), COMP, FICHA2) == []
+
+
+def test_otro_cliente_del_lote_y_rfc_con_error():
+    otros = [{"cliente": "SOLCASPER", "rfc": "SOL161206DI7"}, {"cliente": "KARTRUB COMERCIAL", "rfc": "KAR200101XY9"}]
+    hs = FO.revisar(_doc("Servicio a SOLCASPER", "Entregado a Kartrub Comercial"), COMP, FICHA2, {"otros": otros})
+    assert [h["punto"] for h in hs] == [34]
+    hs = FO.revisar(_doc("RFC KAR200101XY9"), COMP, FICHA2, {"otros": otros})
+    assert [h["punto"] for h in hs] == [34]
+    hs = FO.revisar(_doc("RFC del cliente SOL161206D17"), COMP, FICHA2, {"otros": otros})  # I por 1
+    assert [h["punto"] for h in hs] == [35]
+
+
+def test_titulo_copiado_del_cfdi_solo_en_la_portada():
+    ficha = {**FICHA2, "concepto": "SERVICIOS ADMINISTRATIVOS"}
+    hs = FO.revisar(_doc("Registro administrativo de servicio —\nSERVICIOS ADMINISTRATIVOS"), COMP, ficha)
+    assert [h["punto"] for h in hs] == [32]
+    assert FO.revisar(_doc("Portada", "CONCEPTO\nSERVICIOS ADMINISTRATIVOS"), COMP, ficha) == []  # tabla: es lo correcto
+    hs = FO.revisar(_doc("Consultoría administrativa Mayo 2026 80101500"), COMP, FICHA2)
+    assert [h["punto"] for h in hs] == [32]                                                       # clave SAT
+
+
+def test_etiquetas_sin_valor():
+    vacia = _doc("C L I E N T E\nP E R I O D O\nF O L I O")
+    assert [h["punto"] for h in FO.revisar(vacia, COMP, FICHA2)] == [41]
+    en_columna = _doc("C L I E N T E\nP E R I O D O\nF O L I O\nSOLCASPER\nMayo 2026\n101")
+    assert FO.revisar(en_columna, COMP, FICHA2) == []
+
+
+def test_concepto_real_y_confidencialidad_con_espejo():
+    espejo = {"concepto_real": "Consultoría administrativa Mayo 2026",
+              "concepto_espejo": "Acompañamiento estratégico en gestión", "tratamiento_marca": "Proyecto Aurora"}
+    bien = _doc("Consultoría administrativa Mayo 2026", "Tabla: Consultoría administrativa Mayo 2026 · Proyecto Aurora")
+    assert FO.revisar(bien, COMP, FICHA2, {"espejo": espejo}) == []
+    mal = _doc("Acompañamiento estratégico en gestión", "Tabla: Consultoría administrativa Mayo 2026",
+               "El Proyecto Aurora avanzó según lo previsto")
+    hs = FO.revisar(mal, COMP, FICHA2, {"espejo": espejo})
+    assert _puntos(hs) == [42, 44]
+    assert FO.revisar(mal, COMP, FICHA2) == []  # sin espejo no se evalúan

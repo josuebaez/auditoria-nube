@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""Revisión con las coordenadas de la página (puntos 11, 12, 17, 18 y 27), con PDF de prueba.
+
+    python -m pytest pruebas/prueba_geometria.py -v
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pymupdf as fitz
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "worker"))
+
+from auditor import extraccion as EX  # noqa: E402
+from auditor import geometria as GEO  # noqa: E402
+
+
+def _png(ruta: Path, franjas: str) -> Path:
+    """Logo de prueba: franjas «v» (verticales) o «h» (horizontales) en blanco y negro."""
+    pix = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 90, 60), False)
+    pix.set_rect(pix.irect, (255, 255, 255))
+    for i in range(0, 90 if franjas == "v" else 60, 20):
+        pix.set_rect(fitz.IRect(i, 0, i + 10, 60) if franjas == "v" else fitz.IRect(0, i, 90, i + 10), (0, 0, 0))
+    pix.save(str(ruta))
+    return ruta
+
+
+def _pdf(ruta: Path, textos=(), imagen=None) -> Path:
+    d = fitz.open()
+    pg = d.new_page(width=612, height=792)
+    for (x, y), t in textos:
+        pg.insert_text((x, y), t, fontsize=11)
+    if imagen:
+        pg.insert_image(fitz.Rect(*imagen[1]), filename=str(imagen[0]))
+    d.save(str(ruta))
+    return ruta
+
+
+def _puntos(hs):
+    return sorted(h["punto"] for h in hs)
+
+
+def test_pagina_correcta(tmp_path):
+    assert GEO.revisar(_pdf(tmp_path / "a.pdf", [((72, 100), "Reporte de servicio")]), "a.pdf") == []
+
+
+def test_texto_fuera_y_encimado(tmp_path):
+    pdf = _pdf(tmp_path / "a.pdf", [((560, 100), "Texto que se sale de la hoja por la derecha"),
+                                    ((72, 300), "Primer renglón"), ((74, 301), "Segundo renglón")])
+    assert _puntos(GEO.revisar(pdf, "a.pdf")) == [11, 17]
+
+
+def test_imagen_fuera_de_la_hoja(tmp_path):
+    img = _png(tmp_path / "i.png", "v")
+    assert _puntos(GEO.revisar(_pdf(tmp_path / "a.pdf", imagen=(img, (560, 300, 660, 380))), "a.pdf")) == [12]
+
+
+def test_logo_contra_la_referencia(tmp_path):
+    marca = tmp_path / "assets" / "prov" / "marca"
+    marca.mkdir(parents=True)
+    propio = _png(marca / "logo.png", "v")
+    refs = GEO.huellas_logo(marca)
+    assert refs
+    con_propio = _pdf(tmp_path / "a.pdf", imagen=(propio, (40, 30, 160, 110)))
+    assert GEO.revisar(con_propio, "a.pdf", refs) == []
+    otro = _png(tmp_path / "otro.png", "h")
+    otro_pdf = _pdf(tmp_path / "b.pdf", imagen=(otro, (40, 30, 160, 110)))
+    assert _puntos(GEO.revisar(otro_pdf, "b.pdf", refs)) == [18]
+
+
+def test_cita_con_cifra_cambiada_no_se_acepta():
+    paginas = {2: EX.clave_busqueda("PERIODO AMPARADO el mes de mayo de 2026 y otros datos del servicio prestado")}
+    assert EX.verificar_cita("PERIODO AMPARADO: el mes de mayo de 2026", 2, paginas) == 2
+    assert EX.verificar_cita("PERIODO AMPARADO: el mes de mayo de 2028", 2, paginas) is None

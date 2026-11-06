@@ -4,7 +4,7 @@ La auditoría tiene dos partes que se complementan:
 
 | Parte | Qué es | Cómo se actualiza |
 |---|---|---|
-| **QA determinista de la skill** | Bloque 1 (forma) y Bloque 2 (aritmética y cruce contra la Gobernanza) tal como los define la skill, sin modelo (`worker/auditor/forma.py`). | Se edita el código y se reconstruye la imagen. |
+| **QA determinista de la skill** | Bloque 1 (forma), Bloque 2 (aritmética y cruce contra la Gobernanza) y los cruces exactos de los Bloques 3 a 5 (fechas, tipo de sociedad, otro cliente del lote, RFC, título del CFDI, etiquetas sin valor, concepto real y confidencialidad contra el espejo), sin modelo (`worker/auditor/forma.py`). La geometría de la página (texto o imagen fuera de la hoja, textos encimados, logo contra los logos fuente del proveedor) en `worker/auditor/geometria.py`. | Se edita el código y se reconstruye la imagen. |
 | **Perfil** | Lo que viene de los catálogos y skills de auditoría: puntos, reglas, exclusiones, instrucciones para Claude, fuentes extra y formato del Excel. | Se edita un `.yaml`, se valida y se publica. **No hace falta reconstruir la imagen.** |
 
 Cada perfil tiene `id` y `version` (p. ej. `general@2026-10-15`). Al encolar un
@@ -26,7 +26,8 @@ el Excel dice en la hoja INFO con qué perfil se auditó.
    | Un punto que se retira | `puntos: {N: {retirado: true}}` | — |
    | Un dato de contraste nuevo por folio (otra gobernanza, una lista) | `fuentes:` + `requiere_fuente:` en los puntos | Lo que mida el texto agregado |
    | Cambio del formato del Excel | `formato:` / `grupos:` | — |
-   | Un punto de forma o aritmética (Bloques 1 y 2) | `worker/auditor/forma.py` (código) | Cero |
+   | Un punto de forma o aritmética (Bloques 1 y 2) o un cruce exacto contra la Gobernanza | `worker/auditor/forma.py` (código) | Cero |
+   | Un punto que se mide en la página (márgenes, encimados, logo) | `worker/auditor/geometria.py` (código) | Cero |
 
    Regla del catálogo: **lo determinista lo hace código**. Si un error se puede
    detectar con un patrón, va a `reglas:` aunque también se le pueda pedir al modelo.

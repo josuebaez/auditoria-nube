@@ -1,0 +1,37 @@
+# Perfil «general» con más puntos revisados por código (6-nov-2026).
+#
+# Pasan completos a código (sin modelo): 11 y 12 (geometría de la página), 29 (tipo de sociedad
+# contra la Gobernanza), 34 (RFC o nombre de otro cliente del lote), 42 y 44 (concepto real y
+# confidencialidad contra la Gobernanza espejo).
+# Parciales: el código marca lo exacto y el modelo solo lo que pide interpretación (17, 18, 27, 28,
+# 32, 35, 40, 41). El 19 sigue igual: el Motor no ha tenido errores en encabezados y pies.
+id: general
+version: "2026-11-06"
+extiende: general@2026-10-15
+descripcion: "Catálogo de Auditoría General (bloques 1 a 5) · más puntos revisados por código"
+
+puntos:
+  11: {modelo: false, visual: false}
+  12: {modelo: false, visual: false}
+  29: {modelo: false}
+  34: {modelo: false}
+  42: {modelo: false}
+  44: {modelo: false}
+  17: {desc: "Datos generales claros, sin información cortada, oculta o difícil de identificar. Los textos
+              encimados ya los mide el código."}
+  18: {desc: "Visible, completo y nítido. Si hay logo de referencia, el código ya compara que sea el del
+              proveedor; tú revisa que se vea bien y, sin referencia, que sea de la empresa que emite."}
+  27: {desc: "Cajas o etiquetas cortadas, títulos inconsistentes, nodos ilegibles. Los textos encimados ya
+              los mide el código."}
+  28: {desc: "(a) fechas de realización y entrega coherentes con el CFDI; (b) sin expresiones relativas o
+              ambiguas ni periodos forzados que contradigan el CFDI. El código ya marca los años
+              posteriores al CFDI y los periodos de otro año: no los repitas."}
+  32: {desc: "Títulos que describen el servicio real (no genéricos). El código ya marca el título idéntico
+              al concepto del CFDI en mayúsculas o con su clave: no los repitas."}
+  35: {desc: "Consistencia interna del documento y contra el CFDI. El código ya compara RFC, montos y UUID
+              contra la Gobernanza: no los repitas."}
+  40: {desc: "¿Fechas, cantidades y horas tienen sentido? ¿Es creíble? ¿Corresponde a este cliente? El
+              código ya marca fechas inexistentes, días de la semana equivocados y más de 24 horas al día."}
+  41: {desc: "Placeholders o frases guía de plantilla sin reemplazar, incluidos los que viven en viñetas o
+              recuadros (revisar también en páginas como imagen). El código ya marca los patrones fijos y
+              las etiquetas sin valor: no los repitas."}

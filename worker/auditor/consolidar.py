@@ -283,18 +283,23 @@ def _documento(nube: Nube, m: Dict[str, Any], sha: str) -> Optional[EX.Documento
 
 
 def forma_vigente(nube: Nube, m: Dict[str, Any], archivos_ia: set,
-                  fichas: Dict[str, Dict[str, str]]) -> List[Dict[str, Any]]:
-    """Bloques 1 y 2 de la skill (forma, aritmética y cruce contra la Gobernanza), sin modelo.
-    Por documento solo lo que se revisó en esta versión (lo demás llega con arrastrar); el punto
-    14 (folio sin ENTREGABLE) siempre sobre todo el lote."""
+                  fichas: Dict[str, Dict[str, str]], fuentes: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
+    """Revisión de la skill sin modelo: forma, aritmética y cruces exactos contra la Gobernanza,
+    los demás clientes del lote y la Gobernanza espejo. Por documento solo lo que se revisó en esta
+    versión (lo demás llega con arrastrar); el punto 14 (folio sin ENTREGABLE) siempre sobre todo el lote."""
     out: List[Dict[str, Any]] = []
     cache: Dict[str, Optional[EX.Documento]] = {}
+    otros = [{"cliente": f.get("cliente_final", ""), "rfc": f.get("rfc_receptor", "")} for f in fichas.values()]
+    espejo = next((f for f in (fuentes or {}).values() if f.hay_datos and f.nombre == "espejo_conceptos"), None)
     for a in sorted(archivos_ia & set(m["archivos"])):
         sha = m["archivos"][a]["sha256"]
         if sha not in cache:
             cache[sha] = _documento(nube, m, sha)
         if cache[sha] is not None:
-            out += FO.revisar(cache[sha], a, fichas.get(a, {}))
+            ficha = fichas.get(a, {})
+            contexto = {"otros": otros,
+                        "espejo": espejo.ficha(ficha.get("folio", ""), ficha.get("uuid", "")) if espejo else None}
+            out += FO.revisar(cache[sha], a, ficha, contexto)
     out += FO.folios_sin_entregable(m["archivos"], fichas,
                                     {n: i.get("proveedor", "") for n, i in m["archivos"].items()})
     return out
@@ -941,7 +946,7 @@ def ejecutar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
     archivos_ia: set = set()  # los que pasaron por la segunda revisión en esta versión
     for o in nube.listar(f"{pref_c2}/archivos/"):
         archivos_ia.update(nube.leer_json(o["Key"]))
-    hs += forma_vigente(nube, m, archivos_ia, fichas)
+    hs += forma_vigente(nube, m, archivos_ia, fichas, fuentes)
 
     # 2. Arrastrar de la versión previa lo que no se volvió a auditar
     previos: List[Dict[str, Any]] = []

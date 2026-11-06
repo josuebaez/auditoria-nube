@@ -158,12 +158,15 @@ def verificar_cita(cita: str, pagina: Any, por_pagina: Dict[int, str]) -> Option
     for n, t in por_pagina.items():
         if fragmento in t:
             return n
-    # Tolerancia: la extracción a veces parte líneas; probar con las primeras palabras.
+    # Tolerancia: la extracción a veces parte líneas; probar con las primeras palabras. Las cifras
+    # de la cita (años, montos, folios) tienen que estar en esa página: si no, la cita cambió el
+    # dato (p. ej. «mayo de 2028» donde el documento dice «mayo de 2026»).
     palabras = fragmento.split()
     if len(palabras) >= 6:
         corto = " ".join(palabras[:6])
+        cifras = set(re.findall(r"\d+", fragmento))
         for n, t in por_pagina.items():
-            if corto in t:
+            if corto in t and cifras <= set(re.findall(r"\d+", t)):
                 return n
     return None
 

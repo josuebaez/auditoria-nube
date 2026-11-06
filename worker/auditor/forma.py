@@ -1,10 +1,15 @@
-"""QA determinista de la skill de auditoría: Bloque 1 (forma) y Bloque 2 (aritmética y cruce
-contra la Gobernanza), sin modelo y sin el Motor.
+"""QA determinista de la skill de auditoría: Bloque 1 (forma), Bloque 2 (aritmética y cruce
+contra la Gobernanza) y los cruces exactos de los Bloques 3 a 5, sin modelo y sin el Motor.
 
 La skill pide que lo determinista lo haga código y que el modelo no lo vuelva a revisar. Aquí
 solo va lo que se puede demostrar con el texto extraído; ante la duda no hay hallazgo (regla de
-oro). Los puntos visuales (11, 12, 17-20, 27) los revisa Claude con el render; las imágenes
-repetidas (20) y el informe repetido (33) se comparan contra todo el lote en consolidar.
+oro). Lo que necesita la geometría del PDF (11, 12, 18) lo revisa geometria.py al preparar; las
+imágenes repetidas (20) y el informe repetido (33) se comparan contra todo el lote en consolidar.
+
+Cruces de contenido (contexto del lote y Gobernanza espejo): 28 y 40 (fechas imposibles o fuera
+del periodo), 29 (régimen societario), 32 (título copiado del CFDI), 34 (datos de otro cliente),
+35 (RFC con error), 41 (etiquetas sin valor), 42 y 44 (concepto real y confidencialidad, solo con
+espejo). Lo que pide interpretación en esos puntos lo sigue viendo el modelo.
 
 No se evalúan aquí: 6 y 7 (firmas: la revisora excluyó casi todos los casos) y 13 (formato
 justificado: requiere la geometría de la página).
@@ -12,11 +17,13 @@ justificado: requiere la geometría de la página).
 from __future__ import annotations
 
 import collections
+import datetime as dt
 import re
+import unicodedata
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
-from .extraccion import Documento
+from .extraccion import Documento, clave_busqueda
 
 TOLERANCIA = 1.00  # pesos: diferencias de redondeo no son hallazgo
 
@@ -266,14 +273,341 @@ def _financiero(doc: Documento, ficha: Dict[str, str], nombre: str) -> List[Dict
     return out
 
 
+# ------------------------------------------------- Bloques 3 a 5: cruces exactos
+MESES = {"enero": 1, "febrero": 2, "marzo": 3, "abril": 4, "mayo": 5, "junio": 6, "julio": 7, "agosto": 8,
+         "septiembre": 9, "setiembre": 9, "octubre": 10, "noviembre": 11, "diciembre": 12}
+DIAS = ["lunes", "martes", "miercoles", "jueves", "viernes", "sabado", "domingo"]  # date.weekday()
+_M = "|".join(MESES)
+RE_FECHA_LARGA = re.compile(rf"\b(?:(lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo),?\s+)?"
+                            rf"(\d{{1,2}})\s+de\s+({_M})\s+(?:de|del)\s+(\d{{4}})\b", re.I)
+RE_MES_ANIO = re.compile(rf"\b({_M})\s+(?:de\s+|del\s+)?(\d{{4}})\b", re.I)
+RE_FECHA_NUM = re.compile(r"\b(\d{1,2})/(\d{1,2})/(\d{4})\b")
+RE_FUTURO_VALIDO = re.compile(r"vigen|vence|vencimiento|hasta|pr[oó]xim|siguiente|garant|renovaci|caducidad|program",
+                              re.I)
+RE_PERIODO = re.compile(r"\bper[ií]odo\b", re.I)
+RE_HORAS_DIA = re.compile(r"\b(\d{2,3})\s*horas\s*(?:diarias|al\s+d[ií]a|por\s+d[ií]a)", re.I)
+RE_RFC = re.compile(r"\b([A-ZÑ&]{3,4}\d{6}[A-Z0-9]{3})\b")
+RE_SOCIEDAD = re.compile(r"\b(SAPI DE CV|SAB DE CV|SAS DE CV|S DE RL DE CV|S DE RL|SA DE CV|SAS|SC|AC|SA)\b")
+ETIQUETAS = {"cliente", "periodo", "folio", "proveedor", "monto", "rfc", "uuid", "importe", "concepto",
+             "rfc del cliente", "folio fiscal"}
+
+
+def _fecha_cfdi(ficha: Dict[str, str]) -> Optional[dt.date]:
+    try:
+        return dt.date.fromisoformat(str(ficha.get("fecha") or "")[:10])
+    except ValueError:
+        return None
+
+
+def _lineas(doc: Documento):
+    for p in doc.paginas:
+        lineas = [ln.strip() for ln in p.texto.splitlines() if ln.strip()]
+        for i, ln in enumerate(lineas):
+            yield p.numero, ln, (lineas[i - 1] if i else "")
+
+
+def _fechas(doc: Documento, ficha: Dict[str, str]) -> List[Dict[str, Any]]:
+    """28: fechas en un año posterior al CFDI o periodo de otro año; 40: fechas imposibles."""
+    f = _fecha_cfdi(ficha)
+    out, vistos = [], set()
+
+    def agregar(clave, h):
+        if clave not in vistos:
+            vistos.add(clave)
+            out.append(h)
+
+    for pag, ln, previa in _lineas(doc):
+        for m in RE_FECHA_LARGA.finditer(ln):
+            dia_sem, d, mes, a = m.groups()
+            try:
+                fecha = dt.date(int(a), MESES[mes.lower()], int(d))
+            except ValueError:
+                if 1 <= int(d) <= 31:
+                    agregar((40, m.group(0)), _h(40, pag, "fecha inexistente", m.group(0),
+                                                 f"La fecha «{m.group(0)}» no existe en el calendario.",
+                                                 "Calendario.", "Una fecha imposible le resta credibilidad a la operación.",
+                                                 f"Corregir «{m.group(0)}» (pág. {pag}) por la fecha real."))
+                continue
+            if dia_sem and clave_busqueda(dia_sem) != DIAS[fecha.weekday()]:
+                agregar((40, m.group(0)), _h(40, pag, "día de la semana no corresponde a la fecha", m.group(0),
+                                             f"«{m.group(0)}»: esa fecha cae en {DIAS[fecha.weekday()]}.",
+                                             "Calendario.", "La fecha y el día de la semana no coinciden.",
+                                             f"Corregir el día o la fecha en «{m.group(0)}» (pág. {pag})."))
+        if f is None:
+            continue
+        anios = [int(m.group(4)) for m in RE_FECHA_LARGA.finditer(ln)] + \
+                [int(m.group(2)) for m in RE_MES_ANIO.finditer(ln)] + [int(m.group(3)) for m in RE_FECHA_NUM.finditer(ln)]
+        for a in sorted({a for a in anios if 1990 <= a <= 2100}):
+            if a > f.year and not RE_FUTURO_VALIDO.search(ln):
+                agregar((28, a), _h(28, pag, "fecha en un año posterior al CFDI", ln,
+                                    f"El documento menciona {a}; el CFDI es del {f:%d/%m/%Y}.",
+                                    f"Fecha del CFDI en la Gobernanza: {f:%d/%m/%Y}.",
+                                    "Una fecha posterior a la factura contradice la temporalidad de la operación.",
+                                    f"Corregir el año {a} (pág. {pag}) a {f.year} o a la fecha real de la operación."))
+            elif a < f.year and (RE_PERIODO.search(ln) or RE_PERIODO.search(previa)) \
+                    and not (a == f.year - 1 and f.month <= 2):
+                agregar((28, a), _h(28, pag, "periodo de un año distinto al del CFDI", ln,
+                                    f"El periodo dice {a}; el CFDI es del {f:%d/%m/%Y}.",
+                                    f"Fecha del CFDI en la Gobernanza: {f:%d/%m/%Y}.",
+                                    "El periodo amparado no corresponde a la factura.",
+                                    f"Corregir el periodo de la pág. {pag} al de la operación facturada."))
+        m = RE_HORAS_DIA.search(ln)
+        if m and int(m.group(1)) > 24:
+            agregar((40, m.group(0)), _h(40, pag, "más de 24 horas al día", m.group(0),
+                                         f"El documento dice «{m.group(0)}».", "Un día tiene 24 horas.",
+                                         "Una cantidad imposible resta credibilidad.",
+                                         f"Corregir «{m.group(0)}» (pág. {pag})."))
+    return out
+
+
+def _soc(t: str) -> str:
+    """Texto para comparar razones sociales: mayúsculas, sin acentos ni puntos ni comas."""
+    t = "".join(c for c in unicodedata.normalize("NFKD", t or "") if not unicodedata.combining(c))
+    return re.sub(r"\s+", " ", re.sub(r"[.,]", "", t.upper())).strip()
+
+
+def _base_y_sociedad(nombre: str) -> Tuple[str, str]:
+    n = _soc(nombre)
+    m = None
+    for m in RE_SOCIEDAD.finditer(n):
+        pass
+    if m is None or n[m.end():].strip():
+        return n, ""
+    return n[:m.start()].strip(), m.group(1)
+
+
+def _regimen_societario(doc: Documento, ficha: Dict[str, str]) -> List[Dict[str, Any]]:
+    """29: el documento escribe la razón social con otro tipo de sociedad que la Gobernanza."""
+    out = []
+    for quien in ("proveedor", "cliente_final"):
+        base, esperado = _base_y_sociedad(ficha.get(quien, ""))
+        if not esperado or len(base) < 4:
+            continue
+        patron = re.compile(re.escape(base) + r"\s+" + RE_SOCIEDAD.pattern)
+        for pag, ln, _ in _lineas(doc):
+            m = patron.search(_soc(ln))
+            if m and m.group(1) != esperado:
+                out.append(_h(29, pag, "tipo de sociedad distinto al del CFDI", ln,
+                              f"El documento dice «{base} {m.group(1)}».",
+                              f"Gobernanza: {ficha.get(quien)}.",
+                              "El régimen societario debe coincidir con el del CFDI.",
+                              f"Corregir «{m.group(1)}» por «{esperado}» en la pág. {pag}."))
+                break
+    return out
+
+
+def _nombre_base(nombre: str) -> str:
+    return clave_busqueda(_base_y_sociedad(nombre)[0])
+
+
+def _otro_cliente(doc: Documento, ficha: Dict[str, str], otros: List[Dict[str, str]]) -> List[Dict[str, Any]]:
+    """34: el documento trae el RFC o el nombre de otro cliente del lote."""
+    propios_rfc = {ficha.get("rfc_receptor", "").upper(), ficha.get("rfc_emisor", "").upper()} - {""}
+    propios = [x for x in (_nombre_base(ficha.get("cliente_final", "")), _nombre_base(ficha.get("proveedor", ""))) if x]
+    out, vistos = [], set()
+    for o in otros:
+        rfc, nom = (o.get("rfc") or "").upper(), _nombre_base(o.get("cliente") or "")
+        if (rfc and rfc in propios_rfc) or (nom and any(nom in p or p in nom for p in propios)):
+            continue  # es el mismo cliente (o el proveedor) con otro folio
+        for p in doc.paginas:
+            cita = None
+            if rfc and rfc in {m.group(1) for m in RE_RFC.finditer(p.texto.upper())}:
+                cita = rfc
+            elif len(nom) >= 8 and f" {nom} " in f" {clave_busqueda(p.texto)} ":
+                cita = o.get("cliente")
+            if cita and (rfc or nom) not in vistos:
+                vistos.add(rfc or nom)
+                out.append(_h(34, p.numero, "dato de otro cliente del lote", cita,
+                              f"El documento menciona «{cita}», que es de otro folio del lote.",
+                              f"Cliente de este folio en la Gobernanza: {ficha.get('cliente_final', '')}.",
+                              "El soporte no debe nombrar a un cliente que pertenece a otro folio.",
+                              f"Quitar «{cita}» de la pág. {p.numero} y poner los datos de "
+                              f"{ficha.get('cliente_final', 'este cliente')}."))
+                break
+    return out
+
+
+def _distancia(a: str, b: str) -> int:
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        cur = [i]
+        for j, cb in enumerate(b, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca != cb)))
+        prev = cur
+    return prev[-1]
+
+
+def _rfc_con_error(doc: Documento, ficha: Dict[str, str], otros_rfc: set) -> List[Dict[str, Any]]:
+    """35: un RFC casi igual al del cliente o del proveedor (error de captura)."""
+    propios = {ficha.get("rfc_receptor", "").upper(): "cliente", ficha.get("rfc_emisor", "").upper(): "proveedor"}
+    propios.pop("", None)
+    for p in doc.paginas:
+        for m in RE_RFC.finditer(p.texto.upper()):
+            r = m.group(1)
+            if r in propios or r in otros_rfc:
+                continue
+            for bueno, quien in propios.items():
+                if len(r) == len(bueno) and 1 <= _distancia(r, bueno) <= 2:
+                    return [_h(35, p.numero, f"RFC del {quien} con error", r,
+                               f"El documento escribe el RFC «{r}».", f"RFC del {quien} en la Gobernanza: {bueno}.",
+                               "Un RFC mal escrito no identifica al contribuyente.",
+                               f"Corregir «{r}» por «{bueno}» en la pág. {p.numero}.")]
+    return []
+
+
+def _es_titulo_mayusculas(t: str) -> bool:
+    letras = [c for c in t if c.isalpha()]
+    return len(letras) >= 15 and sum(c.isupper() for c in letras) / len(letras) > 0.85
+
+
+def _titulo_cfdi(doc: Documento, ficha: Dict[str, str]) -> List[Dict[str, Any]]:
+    """32: el título de la portada copia el concepto del CFDI en mayúsculas sostenidas o con su
+    clave SAT. Solo la portada: en la tabla de identificación el concepto literal es lo correcto."""
+    concepto = ficha.get("concepto", "")
+    c = clave_busqueda(concepto)
+    if len(c) < 12 or not doc.paginas:
+        return []
+    palabras = set(c.split())
+    p = doc.paginas[0]
+    lineas = [x.strip() for x in p.texto.splitlines() if x.strip()]
+    for i, ln in enumerate(lineas):
+        k = clave_busqueda(ln)
+        if not k or len(ln) > 160 or (i and _etiqueta(lineas[i - 1]) == "concepto"):
+            continue
+        if _es_titulo_mayusculas(concepto) and _es_titulo_mayusculas(ln) and (k == c or (len(c) >= 25 and c in k)):
+            return [_h(32, p.numero, "título copiado del CFDI en mayúsculas", ln,
+                       "El título reproduce el concepto del CFDI tal cual, en mayúsculas sostenidas.",
+                       f"Concepto del CFDI: «{concepto}».",
+                       "El título debe describir el servicio real, no arrastrar el formato del CFDI.",
+                       f"Redactar el título de la pág. {p.numero} en tipo oración, describiendo el servicio.")]
+        clave_sat = re.search(r"(?<![\w-])\d{8}(?![\w-])", ln)  # no un trozo de UUID o de serie
+        if clave_sat and len(palabras & set(k.split())) >= 3:
+            return [_h(32, p.numero, "clave del CFDI en el título", ln,
+                       f"El título trae la clave «{clave_sat.group(0)}» copiada del CFDI.",
+                       f"Concepto del CFDI: «{concepto}».",
+                       "El título no debe arrastrar claves ni códigos del CFDI.",
+                       f"Quitar «{clave_sat.group(0)}» del título de la pág. {p.numero}.")]
+    return []
+
+
+def _etiqueta(ln: str) -> Optional[str]:
+    s = ln.strip().rstrip(":").strip()
+    if re.fullmatch(r"(?:\S ){2,}\S", s):  # «C L I E N T E»: letras espaciadas
+        s = s.replace(" ", "")
+    k = clave_busqueda(s)
+    return k if k in ETIQUETAS else None
+
+
+def _valores_esperados(etiqueta: str, ficha: Dict[str, str]) -> List[str]:
+    """Cómo se vería en la página el dato de la Gobernanza que va con la etiqueta."""
+    f = _fecha_cfdi(ficha)
+    total = _num(ficha.get("total"))
+    por_etiqueta = {
+        "cliente": [_nombre_base(ficha.get("cliente_final", ""))],
+        "proveedor": [_nombre_base(ficha.get("proveedor", ""))],
+        "folio": [clave_busqueda(ficha.get("folio", ""))],
+        "periodo": [m for m, n in MESES.items() if f and n == f.month],
+        "rfc": [clave_busqueda(ficha.get("rfc_emisor", "")), clave_busqueda(ficha.get("rfc_receptor", ""))],
+        "rfc del cliente": [clave_busqueda(ficha.get("rfc_receptor", ""))],
+        "uuid": [clave_busqueda(ficha.get("uuid", ""))[:8]],
+        "folio fiscal": [clave_busqueda(ficha.get("uuid", ""))[:8]],
+        "monto": [clave_busqueda(f"{total:,.2f}")] if total else [],
+        "importe": [clave_busqueda(f"{total:,.2f}")] if total else [],
+        "concepto": _segmentos(ficha.get("concepto", ""))[:1],
+    }
+    return [v for v in por_etiqueta.get(etiqueta, []) if v]
+
+
+def _etiquetas_vacias(doc: Documento, ficha: Dict[str, str]) -> List[Dict[str, Any]]:
+    """41: dos o más etiquetas de datos sin su valor (molde sin llenar). Las portadas suelen poner
+    las etiquetas en columna y los valores después: solo cuenta la etiqueta cuyo dato de la
+    Gobernanza tampoco está en la página."""
+    for p in doc.paginas:
+        lineas = [ln for ln in p.texto.splitlines() if ln.strip()]
+        texto = f" {clave_busqueda(p.texto)} "
+        vacias = []
+        for i, ln in enumerate(lineas):
+            e = _etiqueta(ln)
+            if not e or not (i + 1 == len(lineas) or _etiqueta(lineas[i + 1])):
+                continue
+            esperados = _valores_esperados(e, ficha)
+            if esperados and not any(f" {v} " in texto or v in texto for v in esperados):
+                vacias.append(ln.strip())
+        if len(vacias) >= 2:
+            cita = " / ".join(vacias[:4])
+            return [_h(41, p.numero, "etiquetas sin valor", cita,
+                       f"Las etiquetas «{cita}» no traen su dato.", "Texto del documento.",
+                       "El molde quedó sin llenar: el documento no está personalizado.",
+                       f"Llenar en la pág. {p.numero} los datos de {cita.lower()} del folio.")]
+    return []
+
+
+def _segmentos(concepto: str) -> List[str]:
+    return [s for s in (clave_busqueda(x) for x in re.split(r"[;\n]", concepto or "")) if len(s) >= 8]
+
+
+def _concepto_real(doc: Documento, ficha: Dict[str, str], espejo: Dict[str, str]) -> List[Dict[str, Any]]:
+    """42 (solo con espejo): portada y tabla llevan el concepto real LITERAL, no el espejo."""
+    real = espejo.get("concepto_real") or ficha.get("concepto", "")
+    segs = _segmentos(real)
+    if not segs:
+        return []
+    out = []
+    portada = clave_busqueda(doc.paginas[0].texto) if doc.paginas else ""
+    resto = clave_busqueda(" ".join(p.texto for p in doc.paginas[1:]))
+    espejo_k = clave_busqueda(espejo.get("concepto_espejo", ""))
+    for donde, texto, pag in (("portada", portada, 1), ("tabla", resto, "documento")):
+        if all(s in texto for s in segs):
+            continue
+        con_espejo = len(espejo_k) >= 8 and espejo_k in texto
+        out.append(_h(42, pag, f"{donde} sin el concepto real literal", espejo.get("concepto_espejo", "") if con_espejo else "",
+                      f"La {donde} {'lleva el concepto espejo' if con_espejo else 'no trae el concepto real literal'}.",
+                      f"Gobernanza: «{real}».",
+                      "Portada y tabla deben llevar el concepto literal de la Gobernanza normal.",
+                      f"Poner en la {donde} el concepto «{real}» tal cual."))
+    return out
+
+
+def _confidencialidad(doc: Documento, ficha: Dict[str, str], espejo: Dict[str, str]) -> List[Dict[str, Any]]:
+    """44 (solo con espejo): los nombres de «tratamiento de marca/proyecto» no van en la narrativa."""
+    marcas = [m.strip() for m in re.split(r"[;,/|\n]", espejo.get("tratamiento_marca", "")) if len(clave_busqueda(m)) >= 4]
+    segs = _segmentos(espejo.get("concepto_real") or ficha.get("concepto", ""))
+    out = []
+    for marca in marcas:
+        k = clave_busqueda(marca)
+        for pag, ln, _ in _lineas(doc):
+            kl = clave_busqueda(ln)
+            if f" {k} " in f" {kl} " and not any(s in kl or kl in s for s in segs):  # en la cita de la tabla sí va
+                out.append(_h(44, pag, "nombre confidencial en la narrativa", ln,
+                              f"La narrativa menciona «{marca}».", "Gobernanza espejo: tratamiento de marca/proyecto.",
+                              "Ese nombre solo puede aparecer en la cita literal de la tabla.",
+                              f"Quitar «{marca}» de la pág. {pag} o sustituirlo por una referencia genérica."))
+                break
+    return out
+
+
 # ------------------------------------------------------------- entrada
-def revisar(doc: Documento, nombre: str, ficha: Dict[str, str]) -> List[Dict[str, Any]]:
+def revisar(doc: Documento, nombre: str, ficha: Dict[str, str],
+            contexto: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
+    """`contexto`: {"otros": [{cliente, rfc}] de los demás folios del lote, "espejo": ficha de la
+    Gobernanza espejo del folio o None}."""
+    contexto = contexto or {}
+    otros = contexto.get("otros") or []
     hs: List[Dict[str, Any]] = []
     for fn in (_hoja_en_blanco, _anunciado_no_presente, _texto_cortado, _numeracion, _anomalo,
                _otro_idioma, _uuid_incompleto):
         hs += fn(doc)
+    hs += _etiquetas_vacias(doc, ficha)
     hs += _datos_cruzados(doc, ficha)
     hs += _financiero(doc, ficha, nombre)
+    hs += _fechas(doc, ficha)
+    hs += _regimen_societario(doc, ficha)
+    hs += _titulo_cfdi(doc, ficha)
+    hs += _otro_cliente(doc, ficha, otros)
+    hs += _rfc_con_error(doc, ficha, {(o.get("rfc") or "").upper() for o in otros} - {""})
+    if contexto.get("espejo"):
+        hs += _concepto_real(doc, ficha, contexto["espejo"])
+        hs += _confidencialidad(doc, ficha, contexto["espejo"])
     return [{**h, "archivo": nombre} for h in hs]
 
 
