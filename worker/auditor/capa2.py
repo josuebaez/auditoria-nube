@@ -273,7 +273,7 @@ def preparar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
     # parten un folio (oficina.py), así que aquí están todos sus archivos.
     grupos: Dict[str, List[Dict[str, Any]]] = {}
     por_sha: Dict[str, Dict[str, Any]] = {}
-    logos: Dict[str, List[int]] = {}  # proveedor_id → huellas de sus logos de referencia
+    marcas = GEO.marcas(paq.datos / "assets")  # proveedor_id → huellas de sus logos fuente
 
     for nombre, ruta in sorted(paq.pdfs.items()):
         info = m["archivos"][nombre]
@@ -292,12 +292,9 @@ def preparar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
         ficha = refs.ficha(nombre, info.get("proveedor", ""))
         for h in EX.aplicar_reglas(doc, reglas_perfil):
             reglas.append({**h, "archivo": nombre})
-        # Geometría de la página y logo contra los logos fuente del proveedor (puntos 11, 12, 17, 18, 27).
-        pid = ficha.get("proveedor_id", "")
-        if pid not in logos:
-            logos[pid] = GEO.huellas_logo(paq.datos / "assets" / pid / "marca") if pid else []
+        # Geometría de la página y logo contra los logos fuente del cliente (puntos 11, 12, 17, 18, 27).
         try:
-            reglas += GEO.revisar(ruta, nombre, logos[pid])
+            reglas += GEO.revisar(ruta, nombre, marcas, ficha.get("proveedor_id", ""))
         except Exception as e:  # noqa: BLE001 - no detiene la revisión del documento
             print(f"aviso: no se pudo medir la geometría de {nombre}: {e}", flush=True)
         if cfg_img["activo"]:

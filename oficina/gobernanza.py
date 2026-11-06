@@ -56,6 +56,28 @@ def _prov_coincide(carpeta: str, emisor: str) -> bool:
     return bool(a) and (b.startswith(a) or a.startswith(" ".join(b.split()[:2])))
 
 
+def proveedor_id(emisor: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", _llave(emisor).lower()).strip("-")
+
+
+# Palabras que no distinguen a un proveedor de otro al asociar un logo por el nombre del archivo.
+_GENERICAS = {"LOGO", "LOGOS", "FACTURA", "S", "A", "DE", "C", "V", "Y", "SA", "CV", "RL", "R", "L", "SERVICIOS",
+              "COMERCIALIZADORA", "CONSTRUCTORA", "ARRENDADORA", "CONSULTORES", "AGENTE", "MARKETING",
+              "PUBLICIDAD", "GRUPO", "SEGUROS", "PNG", "JPG", "JPEG"}
+
+
+def _distintivas(texto: str) -> set:
+    return {w for w in _llave(re.sub(r"[_\-.]", " ", texto)).split() if w not in _GENERICAS and not w.isdigit()}
+
+
+def emisor_de_logo(archivo: str, emisores: Iterable[str]) -> Optional[str]:
+    """El emisor al que pertenece un logo por su nombre («8. LOGO PT STUDIO FACTURA.jpg» → PETE
+    STUDIO S.A. DE C.V.): el único que comparte una palabra distintiva. None si ninguno o varios."""
+    p = _distintivas(Path(archivo).stem)
+    cand = {e for e in emisores if p & _distintivas(e)}
+    return cand.pop() if len(cand) == 1 else None
+
+
 def _num(x):
     try:
         return f"{float(x):.2f}"
@@ -190,7 +212,7 @@ def armar_datos(pdfs: Iterable[Path], facturas: List[Dict[str, Any]], datos: Pat
         oid = f["uuid"].lower()
         if not _codigo_ok(info["codigo"], f["uuid"]):
             avisar(f"  aviso: el código de «{p.name}» no corresponde al UUID de su factura")
-        pid = re.sub(r"[^a-z0-9]+", "-", _llave(f["emisor"]).lower()).strip("-")
+        pid = proveedor_id(f["emisor"])
         plan.append({"operacion_id": oid, "artefacto_id": f"{oid}:{rol}",
                      "rol": "ENTREGABLE" if rol == "ENTREGABLE" else p.stem.split(" - ")[1],
                      "proveedor_id": pid, "proveedor": f["emisor"], "cliente": f["receptor"],

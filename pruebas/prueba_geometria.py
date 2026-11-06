@@ -11,9 +11,11 @@ from pathlib import Path
 import pymupdf as fitz
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "worker"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "oficina"))
 
 from auditor import extraccion as EX  # noqa: E402
 from auditor import geometria as GEO  # noqa: E402
+import gobernanza as GOB  # noqa: E402
 
 
 def _png(ruta: Path, franjas: str) -> Path:
@@ -56,17 +58,54 @@ def test_imagen_fuera_de_la_hoja(tmp_path):
     assert _puntos(GEO.revisar(_pdf(tmp_path / "a.pdf", imagen=(img, (560, 300, 660, 380))), "a.pdf")) == [12]
 
 
-def test_logo_contra_la_referencia(tmp_path):
-    marca = tmp_path / "assets" / "prov" / "marca"
-    marca.mkdir(parents=True)
-    propio = _png(marca / "logo.png", "v")
-    refs = GEO.huellas_logo(marca)
-    assert refs
-    con_propio = _pdf(tmp_path / "a.pdf", imagen=(propio, (40, 30, 160, 110)))
-    assert GEO.revisar(con_propio, "a.pdf", refs) == []
-    otro = _png(tmp_path / "otro.png", "h")
-    otro_pdf = _pdf(tmp_path / "b.pdf", imagen=(otro, (40, 30, 160, 110)))
-    assert _puntos(GEO.revisar(otro_pdf, "b.pdf", refs)) == [18]
+def _blanco(ruta: Path, franjas: str) -> Path:
+    """El mismo logo como lo pone el Motor en portadas oscuras: en blanco sobre transparente y sin margen."""
+    pix = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 80, 60), True)
+    pix.set_rect(pix.irect, (255, 255, 255, 0))
+    for i in range(0, 80 if franjas == "v" else 60, 20):
+        pix.set_rect(fitz.IRect(i, 0, i + 10, 60) if franjas == "v" else fitz.IRect(0, i, 80, i + 10), (255, 255, 255, 255))
+    pix.save(str(ruta))
+    return ruta
+
+
+def _marcas(tmp_path):
+    for pid, franjas in (("prov", "v"), ("otro-prov", "h")):
+        (tmp_path / "assets" / pid / "marca").mkdir(parents=True)
+        _png(tmp_path / "assets" / pid / "marca" / "logo.png", franjas)
+    return GEO.marcas(tmp_path / "assets")
+
+
+def test_logo_propio_aunque_venga_en_blanco(tmp_path):
+    marcas = _marcas(tmp_path)
+    assert set(marcas) == {"prov", "otro-prov"}
+    propio = _pdf(tmp_path / "a.pdf", imagen=(tmp_path / "assets/prov/marca/logo.png", (40, 30, 160, 110)))
+    assert GEO.revisar(propio, "a.pdf", marcas, "prov") == []
+    blanco = _pdf(tmp_path / "b.pdf", imagen=(_blanco(tmp_path / "w.png", "v"), (40, 30, 160, 110)))
+    assert GEO.revisar(blanco, "b.pdf", marcas, "prov") == []
+
+
+def test_logo_de_otro_proveedor(tmp_path):
+    marcas = _marcas(tmp_path)
+    ajeno = _pdf(tmp_path / "a.pdf", imagen=(tmp_path / "assets/otro-prov/marca/logo.png", (40, 30, 160, 110)))
+    hs = GEO.revisar(ajeno, "a.pdf", marcas, "prov")
+    assert _puntos(hs) == [18] and "otro-prov" in hs[0]["detectado"]
+    # Una imagen que no se parece a ningún logo (variante dudosa, foto): no se concluye nada.
+    pix = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 90, 60), False)
+    pix.set_rect(pix.irect, (255, 255, 255))
+    for i in range(0, 90, 30):
+        for j in range(0, 60, 30):
+            pix.set_rect(fitz.IRect(i, j, i + 15, j + 15), (0, 0, 0))
+    pix.save(str(tmp_path / "foto.png"))
+    otra = _pdf(tmp_path / "b.pdf", imagen=(tmp_path / "foto.png", (40, 30, 160, 110)))
+    assert GEO.revisar(otra, "b.pdf", marcas, "prov") == []
+
+
+def test_logo_se_asocia_al_proveedor_por_el_nombre():
+    emisores = ["PETE STUDIO S.A. DE C.V.", "MARKETING NINFA S.A. DE C.V.", "RPS AGENTE DE SEGUROS"]
+    assert GOB.emisor_de_logo("8. LOGO PT STUDIO FACTURA.jpg", emisores) == "PETE STUDIO S.A. DE C.V."
+    assert GOB.emisor_de_logo("13. LOGO_MARKETING NINFA.jpg", emisores) == "MARKETING NINFA S.A. DE C.V."
+    assert GOB.emisor_de_logo("LOGO RPS AGENTE.png", emisores) == "RPS AGENTE DE SEGUROS"
+    assert GOB.emisor_de_logo("4. LOGO ZENU.jpg", emisores) is None
 
 
 def test_cita_con_cifra_cambiada_no_se_acepta():

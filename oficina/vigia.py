@@ -8,6 +8,7 @@ Estructura que espera dentro de `vigia.raiz` (Google Drive para escritorio):
 
     <raiz>/<carpeta del cliente>/GOBERNANZA_*.xlsx           (o dentro de cada periodo)
     <raiz>/<carpeta del cliente>/<PERIODO>/<PROVEEDOR>/*.pdf  (PERIODO: AGOSTO, SEPTIEMBRE_Q1…)
+    <raiz>/<carpeta del cliente>/_LOGOS/*.png|jpg            (logos fuente; el nombre dice de quién es)
 
 Cada periodo es un lote; cada vez que hay documentos nuevos o cambiados sube la versión siguiente
 (v01, v02…), corre la primera revisión (Motor) y después la segunda (IA) y el Excel. Solo se
@@ -137,6 +138,28 @@ def _copiar(sel: Dict[str, Any], destino: Path) -> None:
         d = destino / nombre
         d.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(p, d)
+
+
+def _logos(carpeta_cliente: Path, facturas: List[Dict[str, Any]], assets: Path) -> Dict[str, int]:
+    """Copia los logos fuente de <carpeta del cliente>/_LOGOS a assets/<proveedor_id>/marca, según
+    el nombre del archivo; los que no se asocian a un proveedor de la Gobernanza van a assets/_otros
+    (sirven para reconocer el logo de otra empresa en una portada, pto 18)."""
+    shutil.rmtree(assets, ignore_errors=True)
+    origen = carpeta_cliente / "_LOGOS"
+    if not origen.is_dir():
+        return {}
+    emisores = {f["emisor"] for f in facturas}
+    cuenta: Dict[str, int] = {}
+    for p in sorted(origen.rglob("*")):
+        if not p.is_file() or p.suffix.lower() not in (".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".pdf", ".svg"):
+            continue
+        e = GOB.emisor_de_logo(p.name, emisores)
+        pid = GOB.proveedor_id(e) if e else "_otros"
+        d = assets / pid / "marca"
+        d.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(p, d / p.name)
+        cuenta[pid] = cuenta.get(pid, 0) + 1
+    return cuenta
 
 
 def _consolidado_listo(of: Oficina, bucket: str, lote: str, version: str) -> bool:
@@ -295,6 +318,11 @@ def atender_lote(of: Oficina, cliente: str, carpeta_cliente: Path, periodo: Path
     n_plan, _, sin = GOB.armar_datos((trabajo / "pdfs").rglob("*.pdf"), facturas, trabajo / "datos", lote, log)
     if sin:  # no debería pasar: seleccionar() ya los dejó fuera
         log(f"{lote}: {len(sin)} PDF sin factura al armar el plan: {sin[:3]}")
+    logos = _logos(carpeta_cliente, facturas, trabajo / "datos" / "assets")
+    if logos:
+        sin_logo = sorted({GOB.proveedor_id(f["emisor"]) for f in facturas} - set(logos))
+        log(f"{lote}: logos de {len([k for k in logos if k != '_otros'])} proveedores"
+            + (f"; sin logo: {', '.join(sin_logo)}" if sin_logo else ""))
     r = OF.cmd_subir(of, _ns(cliente=cliente, lote=lote, version=siguiente, pdfs=str(trabajo / "pdfs"),
                              periodo=lote, datos=str(trabajo / "datos"), version_previa=version))
     log(f"{lote}/{siguiente}: subidos {r['subidos']} PDF ({r['archivos']} en la versión, {n_plan} en el plan)")

@@ -19,8 +19,8 @@ puntos:
   44: {modelo: false}
   17: {desc: "Datos generales claros, sin información cortada, oculta o difícil de identificar. Los textos
               encimados ya los mide el código."}
-  18: {desc: "Visible, completo y nítido. Si hay logo de referencia, el código ya compara que sea el del
-              proveedor; tú revisa que se vea bien y, sin referencia, que sea de la empresa que emite."}
+  18: {desc: "Visible, completo, nítido y de la empresa que emite. El código ya marca cuando el logo es
+              claramente el de otro proveedor del cliente: no lo repitas."}
   27: {desc: "Cajas o etiquetas cortadas, títulos inconsistentes, nodos ilegibles. Los textos encimados ya
               los mide el código."}
   28: {desc: "(a) fechas de realización y entrega coherentes con el CFDI; (b) sin expresiones relativas o

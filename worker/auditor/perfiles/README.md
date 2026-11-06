@@ -4,7 +4,7 @@ La auditoría tiene dos partes que se complementan:
 
 | Parte | Qué es | Cómo se actualiza |
 |---|---|---|
-| **QA determinista de la skill** | Bloque 1 (forma), Bloque 2 (aritmética y cruce contra la Gobernanza) y los cruces exactos de los Bloques 3 a 5 (fechas, tipo de sociedad, otro cliente del lote, RFC, título del CFDI, etiquetas sin valor, concepto real y confidencialidad contra el espejo), sin modelo (`worker/auditor/forma.py`). La geometría de la página (texto o imagen fuera de la hoja, textos encimados, logo contra los logos fuente del proveedor) en `worker/auditor/geometria.py`. | Se edita el código y se reconstruye la imagen. |
+| **QA determinista de la skill** | Bloque 1 (forma), Bloque 2 (aritmética y cruce contra la Gobernanza) y los cruces exactos de los Bloques 3 a 5 (fechas, tipo de sociedad, otro cliente del lote, RFC, título del CFDI, etiquetas sin valor, concepto real y confidencialidad contra el espejo), sin modelo (`worker/auditor/forma.py`). La geometría de la página (texto o imagen fuera de la hoja, textos encimados, logo de otro proveedor contra los logos fuente del cliente en `<cliente>/_LOGOS` de Drive) en `worker/auditor/geometria.py`. | Se edita el código y se reconstruye la imagen. |
 | **Perfil** | Lo que viene de los catálogos y skills de auditoría: puntos, reglas, exclusiones, instrucciones para Claude, fuentes extra y formato del Excel. | Se edita un `.yaml`, se valida y se publica. **No hace falta reconstruir la imagen.** |
 
 Cada perfil tiene `id` y `version` (p. ej. `general@2026-10-15`). Al encolar un
