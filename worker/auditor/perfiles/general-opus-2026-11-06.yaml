@@ -1,0 +1,10 @@
+# Prueba de modelos: el perfil con capturas, revisado completo por Opus 4.6 (sin escalamiento).
+id: general-opus
+version: "2026-11-06"
+extiende: general-con-capturas@2026-10-15
+descripcion: "Catálogo general con capturas · todo con Opus 4.6 (prueba de modelos)"
+
+modelo_unico:
+  modelo: global.anthropic.claude-opus-4-6-v1
+  precios: {entrada: 5.0, salida: 25.0}        # USD por millón de tokens
+  llamadas_minuto: 5                           # cuota de la cuenta para este modelo

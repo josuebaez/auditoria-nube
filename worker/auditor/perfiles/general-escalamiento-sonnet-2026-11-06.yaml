@@ -1,0 +1,11 @@
+# Prueba de modelos: escalamiento con Sonnet 4.6 como segunda opinión en lugar de Opus 4.6.
+id: general-escalamiento-sonnet
+version: "2026-11-06"
+extiende: general-escalamiento@2026-11-06
+descripcion: "Catálogo general con capturas · Haiku 4.5 para todos, Sonnet 4.6 para los dudosos (prueba)"
+
+escalamiento:
+  profundo:
+    modelo: global.anthropic.claude-sonnet-4-6
+    precios: {entrada: 3.0, salida: 15.0}
+    llamadas_minuto: 10

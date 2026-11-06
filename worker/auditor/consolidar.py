@@ -597,7 +597,7 @@ def _hoja_folios(wb, refs: Referencias, m: Dict[str, Any], conteo: Dict[str, int
 def _modelos(nube: Nube) -> str:
     esc = P().get("escalamiento") or {}
     if not esc.get("activo"):
-        return nube.cfg.modelo_id
+        return (P().get("modelo_unico") or {}).get("modelo") or nube.cfg.modelo_id
     return f"{esc['rapido']['modelo']} (todos) → {esc['profundo']['modelo']} (segunda opinión)"
 
 

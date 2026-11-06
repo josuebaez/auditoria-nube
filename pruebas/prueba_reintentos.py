@@ -464,3 +464,13 @@ def test_escalamiento_parcial_no_deja_pendientes_a_los_que_no_subieron(nube, tmp
     _enviar(nube, t2, tmp_path)
     errores = [o["Key"] for o in nube.listar(f"resultados/{LOTE}/{VER}/") if "/errores/" in o["Key"]]
     assert errores and all(nube.leer_json(k) == [] for k in errores)
+
+
+def test_perfil_con_modelo_unico(nube, tmp_path, monkeypatch):
+    from auditor import perfil as PF
+    monkeypatch.setattr(PF, "_ACTIVO", PF.cargar("general-opus@2026-11-06"))
+    nube.bedrock_rt = RuntimePorModelo()
+    _preparar_con_mensaje(nube, 2)
+    _enviar(nube, _tarea(), tmp_path)
+    assert nube.bedrock_rt.modelos == ["global.anthropic.claude-opus-4-6-v1"] * 2
+    assert [t["tipo"] for t in _cola(nube)] == ["consolidar"]

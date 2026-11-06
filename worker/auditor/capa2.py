@@ -72,8 +72,11 @@ def _modelo(nube: Nube, tarea: Dict[str, Any]) -> Tuple[str, Dict[str, float], i
     revisión y el profundo en la segunda (tarea «escalada»); sin él, el de la configuración."""
     esc = _escalamiento()
     if not esc:
-        return nube.cfg.modelo_id, nube.cfg.precios, nube.cfg.llamadas_minuto
-    n = esc["profundo" if tarea.get("escalada") else "rapido"]
+        n = P().get("modelo_unico")  # un perfil puede fijar otro modelo para toda la revisión
+        if not n:
+            return nube.cfg.modelo_id, nube.cfg.precios, nube.cfg.llamadas_minuto
+    else:
+        n = esc["profundo" if tarea.get("escalada") else "rapido"]
     return (n["modelo"], {**nube.cfg.precios, **(n.get("precios") or {})},
             int(n.get("llamadas_minuto", nube.cfg.llamadas_minuto)))
 
@@ -584,7 +587,8 @@ def _bajo_demanda(nube: Nube, m: Dict[str, Any], tarea: Dict[str, Any], entradas
         limite = time.time() + float(P().get("envio_max_minutos", ENVIO_MAX_MINUTOS)) * 60
         tope_diario = threading.Event()
         modelo, _, por_minuto = _modelo(nube, tarea)
-        cupo = modelo if _escalamiento() else ""  # con escalamiento, cada modelo lleva su propio contador
+        # Otro modelo que el de la configuración lleva su propio contador: cada modelo tiene su cuota.
+        cupo = "" if modelo == nube.cfg.modelo_id else modelo
 
         def _pendiente(reg: Dict[str, Any], motivo: str) -> str:
             # Rechazada o sin intentar: no se cobró; queda pendiente para la versión siguiente.
