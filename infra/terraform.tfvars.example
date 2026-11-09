@@ -21,13 +21,13 @@ precios_modelo = {
 }
 
 clientes = {
-  ases = {
-    nombre             = "ASES MATERIAL"
+  empresa-a = {
+    nombre             = "EMPRESA A"
     limite_mensual_usd = 6000
     limite_diario_usd  = 600
     max_trabajadores   = 12
     correos_alerta     = []
-    perfil             = "cliente-ases"   # opcional; por omisión "general"
+    perfil             = "cliente-empresa-a"   # opcional; por omisión "general"
   }
   # otro = {
   #   nombre             = "OTRO CLIENTE"

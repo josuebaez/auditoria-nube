@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 """Herramienta de la oficina (la usa Hermes o una persona).
 
-    python oficina.py subir      --cliente ases --lote S4 --version v01 --pdfs D:/lotes/S4 --periodo 2026-09-ases
-    python oficina.py encolar    --cliente ases --lote S4 --version v01 --capa 1
-    python oficina.py encolar    --cliente ases --lote S4 --version v03 --capa 2
+    python oficina.py subir      --cliente empresa-a --lote S4 --version v01 --pdfs D:/lotes/S4 --periodo 2026-09-empresa-a
+    python oficina.py encolar    --cliente empresa-a --lote S4 --version v01 --capa 1
+    python oficina.py encolar    --cliente empresa-a --lote S4 --version v03 --capa 2
     python oficina.py resultados [--esperar] [--json]
-    python oficina.py estado     --cliente ases [--lote S4 --version v01]
-    python oficina.py fallidas   --cliente ases [--reintentar]
-    python oficina.py reanudar   --cliente ases --task-id <id>      (tareas pausadas por gasto)
-    python oficina.py costos     [--cliente ases] [--cost-explorer]
-    python oficina.py corte      --cliente ases --activar|--desactivar|--ver
+    python oficina.py estado     --cliente empresa-a [--lote S4 --version v01]
+    python oficina.py fallidas   --cliente empresa-a [--reintentar]
+    python oficina.py reanudar   --cliente empresa-a --task-id <id>      (tareas pausadas por gasto)
+    python oficina.py costos     [--cliente empresa-a] [--cost-explorer]
+    python oficina.py corte      --cliente empresa-a --activar|--desactivar|--ver
     python oficina.py perfil     validar|publicar|listar|sincronizar [--archivo perfil.yaml] [--vigente]
-    python oficina.py revision   --cliente ases --lote S4 --version v02 --archivo REVISION_....xlsx [--reconsolidar]
+    python oficina.py revision   --cliente empresa-a --lote S4 --version v02 --archivo REVISION_....xlsx [--reconsolidar]
 
 Todas aceptan --json para que Hermes lea la salida.
 """
@@ -772,7 +772,7 @@ def main() -> None:
     s.add_argument("--lote", required=True)
     s.add_argument("--version", required=True, help="v01, v02, …")
     s.add_argument("--pdfs", required=True, help="carpeta con los PDF del lote (con subcarpetas por proveedor)")
-    s.add_argument("--periodo", required=True, help="periodo del Motor (FABRICA_MES), p. ej. 2026-09-ases")
+    s.add_argument("--periodo", required=True, help="periodo del Motor (FABRICA_MES), p. ej. 2026-09-empresa-a")
     s.add_argument("--version-previa", dest="version_previa")
     s.add_argument("--motor-lote", dest="motor_lote", help="--lote del Motor si el plan tiene varios lotes")
     s.add_argument("--datos", help="$FABRICA_DATA (por omisión, fabrica_data de oficina.yaml)")

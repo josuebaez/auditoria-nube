@@ -38,7 +38,7 @@ En la tarea, activar «Ejecutar aunque el usuario no haya iniciado sesión» y
 ## Revisar y restaurar
 
     python respaldo.py --listar
-    python respaldo.py --restaurar \\NAS-UGREEN\auditoria\respaldos\respaldo_2026-10-28_2130.zip --en D:\restaurado
+    python respaldo.py --restaurar \\NAS\auditoria\respaldos\respaldo_2026-10-28_2130.zip --en D:\restaurado
 
 La restauración siempre va a una carpeta nueva y verifica cada archivo. Con el
 Motor y el panel detenidos, se copian después a su lugar a mano.

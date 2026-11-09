@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Plan B sin Hermes: el ciclo completo de un lote con un solo comando.
 
-    python ciclo.py --cliente ases --lote S4 --pdfs D:/lotes/S4 --periodo 2026-09-ases
+    python ciclo.py --cliente empresa-a --lote S4 --pdfs D:/lotes/S4 --periodo 2026-09-empresa-a
 
   1. Sube la versión (v01, v02, …) y encola la capa 1.
   2. Espera a que termine, baja los hallazgos y, si hay, corre la reparación

@@ -442,8 +442,8 @@ def test_logotipo_repetido_del_motor_no_es_hallazgo():
 
 def test_los_documentos_de_un_folio_van_en_la_misma_tarea():
     import oficina as OF
-    nombres = [f"OCTA/octa - {rol} - {f} - u{f}.pdf" for f in range(10, 20) for rol in ("Complemento1", "Complemento2", "ENTREGABLE")]
-    m = {"archivos": {n: {"proveedor": "OCTA"} for n in nombres}}
+    nombres = [f"PROVDOS/provdos - {rol} - {f} - u{f}.pdf" for f in range(10, 20) for rol in ("Complemento1", "Complemento2", "ENTREGABLE")]
+    m = {"archivos": {n: {"proveedor": "PROVDOS"} for n in nombres}}
     grupos = OF._agrupar(m, nombres, 7)
     assert sorted(sum(grupos, [])) == sorted(nombres)
     assert all(len(g) <= 7 for g in grupos)
@@ -456,9 +456,9 @@ def test_plan_del_motor_sin_extension_se_encuentra(tmp_path):
     t = tmp_path / "meses" / "p" / "trabajo"
     t.mkdir(parents=True)
     (t / "plan.jsonl").write_text(json.dumps({"operacion_id": "o1", "rol": "ENTREGABLE",
-                                              "nombre": "octa - ENTREGABLE - 1 - abcd1234"}) + "\n")
+                                              "nombre": "provdos - ENTREGABLE - 1 - abcd1234"}) + "\n")
     (t / "universe.jsonl").write_text(json.dumps({"operacion_id": "o1", "folio": "1", "concepto": "X"}) + "\n")
-    f = Referencias(tmp_path, "p").ficha("OCTA/octa - ENTREGABLE - 1 - abcd1234.pdf")
+    f = Referencias(tmp_path, "p").ficha("PROVDOS/provdos - ENTREGABLE - 1 - abcd1234.pdf")
     assert f["folio"] == "1" and f["concepto"] == "X" and f["rol"] == "ENTREGABLE"
 
 

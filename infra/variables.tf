@@ -35,8 +35,8 @@ variable "clientes" {
   description = <<-EOT
     Clientes del servicio. La llave es un identificador corto en minúsculas
     (se usa en nombres de recursos). Ejemplo:
-      ases = {
-        nombre             = "ASES MATERIAL"
+      empresa-a = {
+        nombre             = "EMPRESA A"
         limite_mensual_usd = 6000
         limite_diario_usd  = 500
         max_trabajadores   = 12
@@ -51,7 +51,7 @@ variable "clientes" {
     max_trabajadores   = number
     correos_alerta     = list(string)
     # Perfil de auditoría por omisión de este cliente (sin «@versión» = la vigente).
-    # Ej.: "general" o un perfil propio "cliente-ases" que extiende al general.
+    # Ej.: "general" o un perfil propio "cliente-empresa-a" que extiende al general.
     perfil = optional(string, "general")
   }))
   validation {

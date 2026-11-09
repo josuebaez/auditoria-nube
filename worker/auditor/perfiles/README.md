@@ -79,11 +79,11 @@ cliente **hereda todo del general y solo declara lo suyo**. Plantilla:
 3. Validar y publicar (solo se publica en el bucket de ese cliente):
 
    ```bash
-   python oficina/oficina.py perfil validar  --archivo worker/auditor/perfiles/clientes/cliente-ases-1.yaml
-   python oficina/oficina.py perfil publicar --archivo worker/auditor/perfiles/clientes/cliente-ases-1.yaml --vigente
+   python oficina/oficina.py perfil validar  --archivo worker/auditor/perfiles/clientes/cliente-empresa-a-1.yaml
+   python oficina/oficina.py perfil publicar --archivo worker/auditor/perfiles/clientes/cliente-empresa-a-1.yaml --vigente
    ```
 
-4. En `infra/terraform.tfvars`, en el bloque del cliente: `perfil = "cliente-ases"`,
+4. En `infra/terraform.tfvars`, en el bloque del cliente: `perfil = "cliente-empresa-a"`,
    y `terraform apply` + regenerar `oficina/infra.json`.
 
 Al encolar sin `--perfil`, se usa el del cliente. Orden de prioridad:

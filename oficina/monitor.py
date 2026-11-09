@@ -266,7 +266,7 @@ class Recolector:
 def demo() -> Dict[str, Any]:
     r = random.Random(int(time.time() // 30))
     clientes = []
-    for clave, nombre, lim_d, lim_m in (("ases", "ASES MATERIAL", 600, 6000), ("elj", "EL&J", 200, 2000)):
+    for clave, nombre, lim_d, lim_m in (("empresa-a", "EMPRESA A", 600, 6000), ("empresa-b", "EMPRESA B", 200, 2000)):
         hoy = r.uniform(0.1, 0.9) * lim_d
         clientes.append({"cliente": clave, "nombre": nombre, "en_cola": r.randint(0, 900),
                          "en_proceso": r.randint(0, 24), "fallidas": r.choice([0, 0, 0, 2]),
@@ -280,15 +280,15 @@ def demo() -> Dict[str, Any]:
                  "usd_hora": 0.06 if i < 9 else 0.17, "usd_acumulado": None} for i in range(11)]
     for m in maquinas:
         m["usd_acumulado"] = m["usd_hora"] * m["horas"]
-    lotes = [{"cliente": "ases", "lote": "S4", "version": "v03", "etapa": e, "total": t, "hechas": h,
+    lotes = [{"cliente": "empresa-a", "lote": "S4", "version": "v03", "etapa": e, "total": t, "hechas": h,
               "actualizado": AHORA().isoformat(timespec="seconds")}
              for e, t, h in (("capa1", 120, 120), ("capa2_preparar", 120, r.randint(40, 120)),
                              ("capa2_recoger", 3, r.randint(0, 3)))]
-    bedrock = [{"cliente": "ases", "trabajo": f"aud-ases-S4-v03-00{i}-41233", "estado": "enviado",
+    bedrock = [{"cliente": "empresa-a", "trabajo": f"aud-empresa-a-S4-v03-00{i}-41233", "estado": "enviado",
                 "bedrock": r.choice(["InProgress", "Scheduled", "Completed"]), "registros": 16000,
                 "creado": AHORA().isoformat(timespec="minutes"), "costo_estimado": 140.5} for i in range(3)]
-    alarmas = [] if r.random() < 0.6 else [{"nombre": "auditoria-elj-tareas-fallidas",
-                                            "descripcion": "Hay tareas de EL&J en la cola de fallidos",
+    alarmas = [] if r.random() < 0.6 else [{"nombre": "auditoria-empresa-b-tareas-fallidas",
+                                            "descripcion": "Hay tareas de EMPRESA B en la cola de fallidos",
                                             "desde": AHORA().isoformat(timespec="minutes")}]
     return {"hora": AHORA().isoformat(timespec="seconds"), "clientes": clientes, "maquinas": maquinas,
             "lotes": lotes, "bedrock": bedrock, "alarmas": alarmas, "fallos": [], "errores": [], "demo": True}

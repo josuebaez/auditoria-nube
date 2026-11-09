@@ -29,10 +29,10 @@ def _demo() -> dict:
     ahora = MON.AHORA()
     d["vigia"] = {"ultima_pasada": ahora.isoformat(timespec="seconds"), "raiz": "G:/Mi unidad/AUDITORIA_NUBE",
                   "lotes": [
-                      {"cliente": "elj", "lote": "1Q_SEP_2026", "version": "v02", "fase": "capa2", "listos": 26,
+                      {"cliente": "empresa-b", "lote": "1Q_SEP_2026", "version": "v02", "fase": "capa2", "listos": 26,
                        "nuevos": 0, "esperando": 0, "sin_factura": 0, "ultima": "1Q_SEP_2026/v02: segunda revisión / Excel en curso",
                        "hora": ahora.isoformat(timespec="seconds")},
-                      {"cliente": "elj", "lote": "2Q_SEP_2026", "version": "v01", "fase": "listo", "listos": 9,
+                      {"cliente": "empresa-b", "lote": "2Q_SEP_2026", "version": "v01", "fase": "listo", "listos": 9,
                        "nuevos": 3, "esperando": 2, "sin_factura": 1, "ultima": "2Q_SEP_2026: 3 PDF nuevos; se juntan hasta 5",
                        "hora": ahora.isoformat(timespec="seconds")}]}
     return d

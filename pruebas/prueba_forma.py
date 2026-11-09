@@ -97,7 +97,7 @@ def test_folio_sin_entregable():
 
 
 def test_excel_sin_caracteres_de_control(tmp_path):
-    """El texto en rojo (CellRichText) no pasa por el filtro de openpyxl: así falló agosto de EL&J."""
+    """El texto en rojo (CellRichText) no pasa por el filtro de openpyxl: así falló un lote de agosto."""
     from openpyxl import Workbook, load_workbook
     from openpyxl.cell.rich_text import CellRichText, TextBlock
     from openpyxl.cell.text import InlineFont
@@ -111,8 +111,8 @@ def test_excel_sin_caracteres_de_control(tmp_path):
 
 # ----------------------------------------------- cruces exactos de los Bloques 3 a 5
 COMP = "PROV A/PROV A - COMPLEMENTO1 - 101 - 1a2b3c4d.pdf"  # sin el punto 22 del ENTREGABLE
-FICHA2 = {**FICHA, "fecha": "2026-05-04", "proveedor": "GRUPO MERCH CIMA INTERNACIONAL, S.A. de C.V.",
-          "rfc_emisor": "GMC010101AB1", "cliente_final": "SOLCASPER", "rfc_receptor": "SOL161206DI7",
+FICHA2 = {**FICHA, "fecha": "2026-05-04", "proveedor": "GRUPO PROVEEDOR DEMO INTERNACIONAL, S.A. de C.V.",
+          "rfc_emisor": "PDI010101AB1", "cliente_final": "CLIENTE ALFA", "rfc_receptor": "ALF161206DI7",
           "concepto": "Consultoría administrativa Mayo 2026"}
 
 
@@ -136,18 +136,18 @@ def test_periodo_de_otro_anio():
 
 
 def test_tipo_de_sociedad():
-    hs = FO.revisar(_doc("Prestado por GRUPO MERCH CIMA INTERNACIONAL, S. de R.L. de C.V."), COMP, FICHA2)
+    hs = FO.revisar(_doc("Prestado por GRUPO PROVEEDOR DEMO INTERNACIONAL, S. de R.L. de C.V."), COMP, FICHA2)
     assert [h["punto"] for h in hs] == [29]
-    assert FO.revisar(_doc("GRUPO MERCH CIMA INTERNACIONAL, S.A. DE C.V."), COMP, FICHA2) == []
+    assert FO.revisar(_doc("GRUPO PROVEEDOR DEMO INTERNACIONAL, S.A. DE C.V."), COMP, FICHA2) == []
 
 
 def test_otro_cliente_del_lote_y_rfc_con_error():
-    otros = [{"cliente": "SOLCASPER", "rfc": "SOL161206DI7"}, {"cliente": "KARTRUB COMERCIAL", "rfc": "KAR200101XY9"}]
-    hs = FO.revisar(_doc("Servicio a SOLCASPER", "Entregado a Kartrub Comercial"), COMP, FICHA2, {"otros": otros})
+    otros = [{"cliente": "CLIENTE ALFA", "rfc": "ALF161206DI7"}, {"cliente": "COMERCIAL BETA", "rfc": "BET200101XY9"}]
+    hs = FO.revisar(_doc("Servicio a CLIENTE ALFA", "Entregado a Comercial Beta"), COMP, FICHA2, {"otros": otros})
     assert [h["punto"] for h in hs] == [34]
-    hs = FO.revisar(_doc("RFC KAR200101XY9"), COMP, FICHA2, {"otros": otros})
+    hs = FO.revisar(_doc("RFC BET200101XY9"), COMP, FICHA2, {"otros": otros})
     assert [h["punto"] for h in hs] == [34]
-    hs = FO.revisar(_doc("RFC del cliente SOL161206D17"), COMP, FICHA2, {"otros": otros})  # I por 1
+    hs = FO.revisar(_doc("RFC del cliente ALF161206D17"), COMP, FICHA2, {"otros": otros})  # I por 1
     assert [h["punto"] for h in hs] == [35]
 
 
@@ -163,7 +163,7 @@ def test_titulo_copiado_del_cfdi_solo_en_la_portada():
 def test_etiquetas_sin_valor():
     vacia = _doc("C L I E N T E\nP E R I O D O\nF O L I O")
     assert [h["punto"] for h in FO.revisar(vacia, COMP, FICHA2)] == [41]
-    en_columna = _doc("C L I E N T E\nP E R I O D O\nF O L I O\nSOLCASPER\nMayo 2026\n101")
+    en_columna = _doc("C L I E N T E\nP E R I O D O\nF O L I O\nCLIENTE ALFA\nMayo 2026\n101")
     assert FO.revisar(en_columna, COMP, FICHA2) == []
 
 

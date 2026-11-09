@@ -50,7 +50,7 @@ lote (v01, v02, v03…). Solo se vuelven a revisar los PDF que cambiaron.
 
 | Palabra | Qué significa |
 |---|---|
-| **Cliente** | La empresa para la que se audita (por ejemplo, `ases`). Cada cliente tiene su propio espacio separado en la nube. |
+| **Cliente** | La empresa para la que se audita (por ejemplo, `empresa-a`). Cada cliente tiene su propio espacio separado en la nube. |
 | **Lote** | Un grupo de PDF que se audita junto (por ejemplo, `S4`). |
 | **Versión** | Cada vuelta de corrección de un lote: `v01`, `v02`… |
 | **Periodo** | El mes de trabajo del Motor al que pertenece el lote. |
@@ -91,10 +91,10 @@ Hace todo el ciclo solo: sube, revisa, repara, vuelve a subir, pasa a la
 segunda revisión y baja el Excel.
 
 ```
-python ciclo.py --cliente ases --lote S4 --pdfs D:/lotes/S4 --periodo 2026-09-ases
+python ciclo.py --cliente empresa-a --lote S4 --pdfs D:/lotes/S4 --periodo 2026-09-empresa-a
 ```
 
-Cambia `ases`, `S4`, la carpeta y el periodo por los de tu lote. Puede tardar;
+Cambia `empresa-a`, `S4`, la carpeta y el periodo por los de tu lote. Puede tardar;
 deja la ventana abierta hasta que termine.
 
 ### Opción paso a paso
@@ -104,7 +104,7 @@ deja la ventana abierta hasta que termine.
 **Paso 1. Subir los PDF**
 
 ```
-python oficina.py subir --cliente ases --lote S4 --version v01 --pdfs D:/lotes/S4 --periodo 2026-09-ases
+python oficina.py subir --cliente empresa-a --lote S4 --version v01 --pdfs D:/lotes/S4 --periodo 2026-09-empresa-a
 ```
 
 Si tienes la gobernanza espejo, agrégala al final:
@@ -116,7 +116,7 @@ Si tienes la gobernanza espejo, agrégala al final:
 **Paso 2. Pedir la primera revisión**
 
 ```
-python oficina.py encolar --cliente ases --lote S4 --version v01 --capa 1
+python oficina.py encolar --cliente empresa-a --lote S4 --version v01 --capa 1
 ```
 
 **Paso 3. Esperar y bajar los resultados**
@@ -134,8 +134,8 @@ Repara con el Motor como siempre. Después sube la versión siguiente indicando
 cuál fue la anterior, para que solo se revise lo que cambió:
 
 ```
-python oficina.py subir --cliente ases --lote S4 --version v02 --version-previa v01 --pdfs D:/lotes/S4 --periodo 2026-09-ases
-python oficina.py encolar --cliente ases --lote S4 --version v02 --capa 1
+python oficina.py subir --cliente empresa-a --lote S4 --version v02 --version-previa v01 --pdfs D:/lotes/S4 --periodo 2026-09-empresa-a
+python oficina.py encolar --cliente empresa-a --lote S4 --version v02 --capa 1
 ```
 
 Se recomienda un máximo de 3 vueltas.
@@ -145,7 +145,7 @@ Se recomienda un máximo de 3 vueltas.
 Cuando la primera revisión salga limpia, o después de 3 vueltas:
 
 ```
-python oficina.py encolar --cliente ases --lote S4 --version v02 --capa 2 --archivos todos
+python oficina.py encolar --cliente empresa-a --lote S4 --version v02 --capa 2 --archivos todos
 ```
 
 El Excel oficial se arma solo al terminar. Bájalo con:
@@ -175,7 +175,7 @@ Para salir: `Ctrl + C`.
 Para ver un solo lote:
 
 ```
-python oficina.py estado --cliente ases --lote S4 --version v02
+python oficina.py estado --cliente empresa-a --lote S4 --version v02
 ```
 
 ---
@@ -207,7 +207,7 @@ editable y no modifica el oficial. Solo se editan las celdas amarillas.
 sistema lo sube:
 
 ```
-python oficina.py revision --cliente ases --lote S4 --version v02 --archivo "D:/revision/REVISION_ASES_MATERIAL_S4_V02.xlsx"
+python oficina.py revision --cliente empresa-a --lote S4 --version v02 --archivo "D:/revision/REVISION_ASES_MATERIAL_S4_V02.xlsx"
 ```
 
 - Primero se revisa que esté bien llenado. Si una fila tiene un problema (por
@@ -243,10 +243,10 @@ mismo documento o si dos firmas se enciman.
 | Lo que ves | Qué significa | Qué hacer |
 |---|---|---|
 | **rechazada** | La tarea no se puede hacer tal como está. El motivo viene en el mensaje. | Lee el motivo. Lo más común: *"versión del Motor distinta"*, que significa que el Motor de la oficina y el de la nube no son iguales. Avisa a soporte técnico. |
-| **pausada_por_gasto** | El cliente llegó a su límite de gasto. | Avisa al responsable. Cuando autorice, reanuda la tarea con `python oficina.py reanudar --cliente ases --task-id <id>`. |
+| **pausada_por_gasto** | El cliente llegó a su límite de gasto. | Avisa al responsable. Cuando autorice, reanuda la tarea con `python oficina.py reanudar --cliente empresa-a --task-id <id>`. |
 | **error** con *"se reintentará"* | Falló algo pasajero. | Nada; el sistema lo vuelve a intentar solo. |
 | En el Excel: **"No analizado por la IA"** | La IA no alcanzó a revisar ese documento (estaba saturada, tardó demasiado o su respuesta llegó incompleta). | Nada. Al pedir la segunda revisión de la siguiente versión, ese documento se incluye solo, aunque no se haya modificado. Mientras no se revise, sigue apareciendo como pendiente; nunca aparece como limpio. |
-| Tareas en **fallidas** | Se intentó varias veces y no funcionó. | Revisa con `python oficina.py fallidas --cliente ases`. Si ya se resolvió la causa, agrega `--reintentar`. |
+| Tareas en **fallidas** | Se intentó varias veces y no funcionó. | Revisa con `python oficina.py fallidas --cliente empresa-a`. Si ya se resolvió la causa, agrega `--reintentar`. |
 | Correo de **alerta** de AWS | Algo necesita atención (gasto, tareas atoradas, resultados sin leer). | Abre el monitor y revisa la sección de alertas. |
 | Correo de *"resultados esperando más de 1 hora"* | La computadora de la oficina o el asistente no están recogiendo resultados. | Verifica que la PC esté encendida y corre `python oficina.py resultados`. |
 

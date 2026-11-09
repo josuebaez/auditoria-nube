@@ -8,8 +8,8 @@ perfil_aws: auditoria
 motor_dir: "D:/fabrica/motor"
 fabrica_data: "D:/fabrica/datos"
 
-# Dónde se bajan los resultados (puede ser la NAS UGREEN montada).
-carpeta_resultados: "//NAS-UGREEN/auditoria/resultados"
+# Dónde se bajan los resultados (puede ser la NAS montada).
+carpeta_resultados: "//NAS/auditoria/resultados"
 bitacora_resultados: "./bitacora_resultados.jsonl"
 
 # Perfil de auditoría (catálogo) por omisión al encolar. Sin «@versión» usa la vigente.
@@ -37,7 +37,7 @@ carpeta_panel: "D:/fabrica/panel"
 
 # Respaldo diario (respaldo.py). Ver RESPALDO.md para programarlo a las 21:30.
 respaldo:
-  destino: "//NAS-UGREEN/auditoria/respaldos"
+  destino: "//NAS/auditoria/respaldos"
   conservar: {diarios: 7, semanales: 4, mensuales: 12}
   espacio_minimo_gb: 2
   # Aviso si el respaldo falla (urgencia alta). P. ej. el webhook de n8n que manda el WhatsApp.
@@ -56,4 +56,4 @@ vigia:
   # hasta su alta oficial con alta.py. Sin esta línea, solo se avisa.
   provisional: {cliente: nuevas, perfil: general}
   clientes:
-    ases: {carpeta: "ASES MATERIAL"}   # perfil: general-con-capturas  (opcional: catálogo para el vigía)
+    empresa-a: {carpeta: "EMPRESA A"}   # perfil: general-con-capturas  (opcional: catálogo para el vigía)

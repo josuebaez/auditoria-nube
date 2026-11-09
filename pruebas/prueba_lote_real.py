@@ -1,7 +1,7 @@
 """Audita un lote REAL de PDF ya generados, de punta a punta y SIN AWS.
 
     python pruebas/prueba_lote_real.py --motor RUTA_MOTOR --pdfs CARPETA_LOTE \
-        --gobernanza GOBERNANZA.xlsx [--cliente elj --lote AGOSTO --version v01] [--proveedores 2]
+        --gobernanza GOBERNANZA.xlsx [--cliente empresa-b --lote AGOSTO --version v01] [--proveedores 2]
 
 - El plan y el universo que el Motor necesita se arman con la hoja
   «RELACIÓN FACTURAS» de la Gobernanza: cada PDF «PROV - ROL - FOLIO - xxxx.pdf»
@@ -172,7 +172,7 @@ if __name__ == "__main__":
     ap.add_argument("--motor", required=True)
     ap.add_argument("--pdfs", required=True)
     ap.add_argument("--gobernanza", required=True)
-    ap.add_argument("--cliente", default="elj")
+    ap.add_argument("--cliente", default="empresa-b")
     ap.add_argument("--lote", default="AGOSTO")
     ap.add_argument("--version", default="v01")
     ap.add_argument("--proveedores", type=int, default=0, help="solo las N carpetas más chicas (prueba rápida)")

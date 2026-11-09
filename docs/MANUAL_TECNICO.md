@@ -325,7 +325,7 @@ la huella.
 
 ```bash
 python oficina.py perfil publicar --archivo ../worker/auditor/perfiles/general-2026-10-15.yaml --vigente
-python ciclo.py --cliente ases --lote PILOTO --pdfs D:/lotes/piloto --periodo <periodo>
+python ciclo.py --cliente empresa-a --lote PILOTO --pdfs D:/lotes/piloto --periodo <periodo>
 ```
 
 Usar un lote pequeño y ya revisado a mano, para comparar.
@@ -380,9 +380,9 @@ vuelve a la cola"*.
 ### Quitar un corte de gasto
 
 ```bash
-python oficina/oficina.py corte --cliente ases --ver
-python oficina/oficina.py corte --cliente ases --desactivar
-python oficina/oficina.py reanudar --cliente ases --task-id <id>
+python oficina/oficina.py corte --cliente empresa-a --ver
+python oficina/oficina.py corte --cliente empresa-a --desactivar
+python oficina/oficina.py reanudar --cliente empresa-a --task-id <id>
 ```
 
 ### Auditar lo que se sube a Google Drive (vigía)
@@ -439,8 +439,8 @@ queda en `oficina/vigia.log`. En Drive para escritorio conviene usar el modo
 ### Reintentar tareas fallidas
 
 ```bash
-python oficina/oficina.py fallidas --cliente ases
-python oficina/oficina.py fallidas --cliente ases --reintentar
+python oficina/oficina.py fallidas --cliente empresa-a
+python oficina/oficina.py fallidas --cliente empresa-a --reintentar
 ```
 
 ---

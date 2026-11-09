@@ -57,7 +57,7 @@ Con el sistema ya instalado (ver el manual técnico), desde `oficina/`:
 
 ```bash
 python monitor.py --una-vez        # comprobar la conexión
-python ciclo.py --cliente ases --lote S4 --pdfs D:/lotes/S4 --periodo 2026-09-ases
+python ciclo.py --cliente empresa-a --lote S4 --pdfs D:/lotes/S4 --periodo 2026-09-empresa-a
 ```
 
 `ciclo.py` hace el ciclo completo y deja el Excel en la carpeta de resultados.

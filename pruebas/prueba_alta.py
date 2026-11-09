@@ -12,8 +12,8 @@ import alta  # noqa: E402
 TFVARS = '''proyecto = "auditoria"
 
 clientes = {
-  elj = {
-    nombre             = "EL&J"
+  empresa-b = {
+    nombre             = "EMPRESA B"
     limite_mensual_usd = 20
   }
 }
@@ -30,9 +30,10 @@ def test_clave_valida_para_terraform():
 
 
 def test_nombres_parecidos_avisan_errores_de_dedo():
-    assert alta.parecidas("SANTIi", ["EL&J", "SANTI", "JESUS"]) == ["SANTI"]
-    assert alta.parecidas("JESÚS", ["EL&J", "SANTI", "JESUS"]) == ["JESUS"]
-    assert alta.parecidas("PEDRO", ["EL&J", "SANTI", "JESUS"]) == []
+    existentes = ["ACME", "NORTEÑA", "SOLARIS"]
+    assert alta.parecidas("SOLARISS", existentes) == ["SOLARIS"]
+    assert alta.parecidas("NORTENA", existentes) == ["NORTEÑA"]
+    assert alta.parecidas("PEDRO", existentes) == []
 
 
 def test_bloque_se_agrega_dentro_de_clientes():
