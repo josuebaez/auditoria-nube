@@ -59,6 +59,7 @@ except Exception:  # noqa: BLE001
     ACCION_MOTOR, NOMBRE_MOTOR = {}, {}
 
 MAX_IMAGENES = 600
+RECUADRO = (220, 0, 0)  # rojo con que se señala la cita en la captura
 AZUL = PatternFill("solid", fgColor="DDEBF7")
 ENCABEZADO = PatternFill("solid", fgColor="1F3864")
 ROJO = InlineFont(color="FFC00000", b=True)
@@ -339,6 +340,76 @@ def _repetidos(nube: Nube, m: Dict[str, Any], archivos: Dict[str, Dict[str, Any]
 
 
 # ------------------------------------------------------------------ imágenes
+def _palabra(t: str) -> str:
+    return re.sub(r"[^\w$.,/%-]", "", t.lower()).strip(".,")
+
+
+def _renglon(pg, palabras: List[str]) -> List[Any]:
+    """Cita armada con varias celdas de una tabla («3 CONOS 40 132.00 $5,280.00»): en el PDF cada
+    celda es un texto aparte. Se toma el renglón de la página que tiene casi todas sus palabras (todas
+    si la cita es corta: «CONCEPTO FOLIO 62» no debe caer en el pie «Folio 62»)."""
+    buscadas = [p for p in (_palabra(x) for x in palabras) if p]
+    if len(buscadas) < 2:
+        return []
+    renglones: Dict[int, List[Any]] = collections.defaultdict(list)
+    for w in pg.get_text("words"):
+        renglones[round((w[1] + w[3]) / 2 / 3)].append(w)
+    mejor, cuantas = None, 0
+    for ws in renglones.values():
+        quedan = list(buscadas)
+        usadas = []
+        for w in ws:
+            p = _palabra(w[4])
+            if p in quedan:
+                quedan.remove(p)
+                usadas.append(w)
+        if len(usadas) > cuantas:
+            mejor, cuantas = usadas, len(usadas)
+    minimo = len(buscadas) if len(buscadas) <= 4 else 0.8 * len(buscadas)
+    if not mejor or cuantas < minimo:
+        return []
+    caja = fitz.Rect(mejor[0][:4])
+    for w in mejor[1:]:
+        caja |= fitz.Rect(w[:4])
+    return [caja]
+
+
+def ubicar_cita(pg, cita: str) -> List[Any]:
+    """Dónde está la cita en la página, un rectángulo por renglón ([] si no se encuentra): completa;
+    si es un renglón de tabla, sus celdas; si no aparece seguida (la IA omitió o cambió alguna
+    palabra), los tramos de seis palabras que sí están, solo mientras sigan uno tras otro: un tramo
+    que aparece en otra zona de la página no es esta cita. Mejor sin recuadro que en otro lugar."""
+    palabras = " ".join(str(cita or "").split()).split()
+    if not palabras:
+        return []
+    hits = pg.search_for(" ".join(palabras))
+    if hits:
+        return hits
+    hits = _renglon(pg, palabras)
+    if hits:
+        return hits
+    seguidos: List[Any] = []
+    for t in (" ".join(palabras[i:i + 6]) for i in range(0, len(palabras), 6)):
+        candidatos = pg.search_for(t) if len(t) > 8 else []
+        r = next((x for x in candidatos if not seguidos or -2 <= x.y0 - seguidos[-1].y0 <= 30), None)
+        if r is not None:
+            seguidos.append(r)
+    return seguidos
+
+
+def _recuadros(pix, rects: List[Any], zoom: float) -> None:
+    """Dibuja el recuadro sobre la imagen ya generada (nunca sobre el PDF: la página sigue abierta para
+    las demás capturas y el recuadro aparecería en ellas)."""
+    for r in rects:
+        x0, y0 = int(r.x0 * zoom) - 3, int(r.y0 * zoom) - 3
+        x1, y1 = int(r.x1 * zoom) + 3, int(r.y1 * zoom) + 3
+        for linea in (fitz.IRect(x0, y0, x1, y0 + 2), fitz.IRect(x0, y1 - 2, x1, y1),
+                      fitz.IRect(x0, y0, x0 + 2, y1), fitz.IRect(x1 - 2, y0, x1, y1)):
+            linea &= pix.irect
+            if not linea.is_empty:
+                pix.set_rect(linea, RECUADRO)
+
+
 class Capturas:
     def __init__(self, nube: Nube, m: Dict[str, Any], dir_tmp: Path):
         self.nube, self.m, self.dir = nube, m, dir_tmp / "pdf"
@@ -371,17 +442,27 @@ class Capturas:
         pg = doc[h["pagina"] - 1]
         r = pg.rect
         clip = r
+        hits: List[Any] = []
         cita = str(h.get("cita") or "").strip()
         if h.get("bbox"):  # imagen o firma ubicada: se recorta esa zona
             clip = (fitz.Rect(h["bbox"]) + (-12, -12, 12, 12)) & r
         elif cita:
-            hits = pg.search_for(cita[:60]) or pg.search_for(" ".join(cita.split()[:5]))
+            try:
+                hits = ubicar_cita(pg, cita)
+            except Exception:  # noqa: BLE001 - sin recuadro, la captura sale como antes
+                hits = []
             if hits:
-                y0 = max(r.y0, hits[0].y0 - 40)
-                y1 = min(r.y1, hits[-1].y1 + 40)
+                y0 = max(r.y0, min(x.y0 for x in hits) - 40)
+                y1 = min(r.y1, max(x.y1 for x in hits) + 40)
                 clip = fitz.Rect(r.x0, y0, r.x1, y1)
         try:
-            pix = pg.get_pixmap(dpi=90 if clip != r else 50, clip=clip)
+            dpi = 90 if clip != r else 50
+            pix = pg.get_pixmap(dpi=dpi, clip=clip)
+            if hits:
+                try:
+                    _recuadros(pix, hits, dpi / 72)
+                except Exception:  # noqa: BLE001
+                    pix = pg.get_pixmap(dpi=dpi, clip=clip)
             self.total += 1
             return pix.tobytes("jpeg", jpg_quality=60)
         except Exception:  # noqa: BLE001
