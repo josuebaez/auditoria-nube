@@ -15,8 +15,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "worker"))
 
 from auditor import consolidar as CO  # noqa: E402
 
-PARRAFO = ("La entrega efectuada a favor del cliente comprende diversos artículos de loza, cristalería y "
-           "utensilios de cocina necesarios para la operación de sus instalaciones durante el periodo.")
+PARRAFO = ("La entrega efectuada a favor del cliente comprende diversos materiales de oficina, papelería y "
+           "consumibles de impresión necesarios para la operación de sus áreas administrativas durante el periodo.")
 
 
 def _pdf(ruta: Path) -> Path:
@@ -24,9 +24,9 @@ def _pdf(ruta: Path) -> Path:
     pg = d.new_page(width=612, height=792)
     pg.insert_text((72, 100), "Soporte documental de 10 partidas", fontsize=11)
     pg.insert_textbox(fitz.Rect(72, 200, 400, 300), PARRAFO, fontsize=11)
-    for x, celda in ((72, "3"), (110, "CONOS"), (170, "DE"), (200, "SEGURIDAD"), (330, "40"), (400, "$5,280.00")):
+    for x, celda in ((72, "3"), (110, "CAJAS"), (170, "DE"), (200, "ARCHIVO"), (330, "40"), (400, "$1,200.00")):
         pg.insert_text((x, 500), celda, fontsize=11)  # renglón de tabla: cada celda es un texto aparte
-    pg.insert_text((72, 770), "Folio 62 · UUID 51C0A571", fontsize=8)  # pie de página
+    pg.insert_text((72, 770), "Folio 120 · UUID ABCD1234", fontsize=8)  # pie de página
     d.save(str(ruta))
     return ruta
 
@@ -58,14 +58,14 @@ def _h(cita, pagina=1):
 def test_ubica_cita_de_un_renglon_de_varios_y_de_tabla(tmp_path):
     pg = fitz.open(_pdf(tmp_path / "a.pdf"))[0]
     assert len(CO.ubicar_cita(pg, "Soporte documental de 10 partidas")) == 1
-    varios = CO.ubicar_cita(pg, "artículos de loza, cristalería y utensilios de cocina necesarios para la operación")
+    varios = CO.ubicar_cita(pg, "materiales de oficina, papelería y consumibles de impresión necesarios para la operación")
     assert len(varios) >= 2  # un recuadro por renglón
     caja = None
-    for r in CO.ubicar_cita(pg, "3 CONOS DE SEGURIDAD 40 $5,280.00"):
+    for r in CO.ubicar_cita(pg, "3 CAJAS DE ARCHIVO 40 $1,200.00"):
         caja = r if caja is None else caja | r
     assert caja.x0 < 80 and caja.x1 > 440 and 485 < caja.y1 < 510  # todo el renglón de la tabla
     # Celdas citadas en otro orden que en la página: no aparece seguida; se toma el renglón.
-    tabla = CO.ubicar_cita(pg, "SEGURIDAD 3 CONOS $5,280.00 40")
+    tabla = CO.ubicar_cita(pg, "ARCHIVO 3 CAJAS $1,200.00 40")
     assert len(tabla) == 1 and tabla[0].x0 < 80 and tabla[0].x1 > 440 and 485 < tabla[0].y1 < 510
     assert CO.ubicar_cita(pg, "frase que no está en la página") == []
     assert CO.ubicar_cita(pg, "") == []
@@ -73,11 +73,11 @@ def test_ubica_cita_de_un_renglon_de_varios_y_de_tabla(tmp_path):
 
 def test_mejor_sin_recuadro_que_en_otro_lugar(tmp_path):
     pg = fitz.open(_pdf(tmp_path / "a.pdf"))[0]
-    # Cita corta de una tabla que no está: coincide a medias con el pie «Folio 62», no se marca.
-    assert CO.ubicar_cita(pg, "CONCEPTO FOLIO 62") == []
+    # Cita corta de una tabla que no está: coincide a medias con el pie «Folio 120», no se marca.
+    assert CO.ubicar_cita(pg, "CONCEPTO FOLIO 120") == []
     # La IA cambió una palabra: se marcan los tramos que sí están seguidos en el párrafo y no el
     # «10 partidas» del título, que está en otra zona.
-    hits = CO.ubicar_cita(pg, "artículos de loza, cristalería y utensilios de cocina necesarios ALTERADO 10 partidas")
+    hits = CO.ubicar_cita(pg, "materiales de oficina, papelería y consumibles de impresión necesarios ALTERADO 10 partidas")
     assert hits and all(190 < r.y0 < 310 for r in hits)
 
 

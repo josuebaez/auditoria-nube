@@ -71,7 +71,7 @@ def _distintivas(texto: str) -> set:
 
 
 def emisor_de_logo(archivo: str, emisores: Iterable[str]) -> Optional[str]:
-    """El emisor al que pertenece un logo por su nombre («8. LOGO PT STUDIO FACTURA.jpg» → PETE
+    """El emisor al que pertenece un logo por su nombre («8. LOGO SL STUDIO FACTURA.jpg» → SOLARIS
     STUDIO S.A. DE C.V.): el único que comparte una palabra distintiva. None si ninguno o varios."""
     p = _distintivas(Path(archivo).stem)
     cand = {e for e in emisores if p & _distintivas(e)}

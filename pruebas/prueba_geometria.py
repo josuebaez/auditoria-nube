@@ -101,11 +101,11 @@ def test_logo_de_otro_proveedor(tmp_path):
 
 
 def test_logo_se_asocia_al_proveedor_por_el_nombre():
-    emisores = ["PETE STUDIO S.A. DE C.V.", "MARKETING NINFA S.A. DE C.V.", "RPS AGENTE DE SEGUROS"]
-    assert GOB.emisor_de_logo("8. LOGO PT STUDIO FACTURA.jpg", emisores) == "PETE STUDIO S.A. DE C.V."
-    assert GOB.emisor_de_logo("13. LOGO_MARKETING NINFA.jpg", emisores) == "MARKETING NINFA S.A. DE C.V."
-    assert GOB.emisor_de_logo("LOGO RPS AGENTE.png", emisores) == "RPS AGENTE DE SEGUROS"
-    assert GOB.emisor_de_logo("4. LOGO ZENU.jpg", emisores) is None
+    emisores = ["SOLARIS STUDIO S.A. DE C.V.", "MARKETING NORTEÑA S.A. DE C.V.", "ACME AGENTE DE SEGUROS"]
+    assert GOB.emisor_de_logo("8. LOGO SL STUDIO FACTURA.jpg", emisores) == "SOLARIS STUDIO S.A. DE C.V."
+    assert GOB.emisor_de_logo("13. LOGO_MARKETING NORTEÑA.jpg", emisores) == "MARKETING NORTEÑA S.A. DE C.V."
+    assert GOB.emisor_de_logo("LOGO ACME AGENTE.png", emisores) == "ACME AGENTE DE SEGUROS"
+    assert GOB.emisor_de_logo("4. LOGO ZETA.jpg", emisores) is None
 
 
 def test_cita_con_cifra_cambiada_no_se_acepta():

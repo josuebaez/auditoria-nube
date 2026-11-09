@@ -345,9 +345,9 @@ def _palabra(t: str) -> str:
 
 
 def _renglon(pg, palabras: List[str]) -> List[Any]:
-    """Cita armada con varias celdas de una tabla («3 CONOS 40 132.00 $5,280.00»): en el PDF cada
+    """Cita armada con varias celdas de una tabla («3 CAJAS 40 30.00 $1,200.00»): en el PDF cada
     celda es un texto aparte. Se toma el renglón de la página que tiene casi todas sus palabras (todas
-    si la cita es corta: «CONCEPTO FOLIO 62» no debe caer en el pie «Folio 62»)."""
+    si la cita es corta: «CONCEPTO FOLIO 120» no debe caer en el pie «Folio 120»)."""
     buscadas = [p for p in (_palabra(x) for x in palabras) if p]
     if len(buscadas) < 2:
         return []
