@@ -28,7 +28,7 @@ COLUMNAS = {
     "folio": ("folio",),
     "uuid": ("uuid",),
     "fecha": ("fecha", "fecha timbrado"),
-    "receptor": ("cliente final (receptor)", "cliente (receptor)", "receptor"),
+    "receptor": ("cliente final (receptor)", "cliente (receptor)", "receptor", "cliente final"),
     "receptor_rfc": ("rfc receptor", "rfc cliente final"),
     "concepto": ("concepto", "descripción", "descripcion"),
     "cantidad": ("cantidad",),
@@ -170,8 +170,11 @@ def ubicar(pdf: Path, facturas: List[Dict[str, Any]], raiz: Optional[Path] = Non
     info, motivo = identificar(pdf, raiz)
     if not info:
         return None, None, motivo
+    # La carpeta puede llevar el nombre del proveedor o el del cliente final (entregas organizadas por
+    # cliente: «<CLIENTE>/<folio>/<folio> ROL.pdf»); el folio tiene que coincidir siempre.
     cand = [f for f in facturas if f["folio"] == info["folio"]
-            and any(_prov_coincide(p, f["emisor"]) for p in info["proveedores"])]
+            and any(_prov_coincide(p, f["emisor"]) or (f.get("receptor") and _prov_coincide(p, str(f["receptor"])))
+                    for p in info["proveedores"])]
     if len(cand) > 1:  # el código desempata (folios iguales de un mismo proveedor en series distintas)
         cand = [f for f in cand if _codigo_ok(info["codigo"], f["uuid"])] or cand
     if len(cand) > 1:  # un REP con el mismo folio que una factura: el documento es de la factura

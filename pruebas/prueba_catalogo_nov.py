@@ -171,3 +171,25 @@ def test_excel_resumen_ortografia_y_columnas_sin_hallazgos(tmp_path):
     assert wb.sheetnames[0] == "RESUMEN"
     valores = [r for r in wb["RESUMEN"].iter_rows(values_only=True)]
     assert ("Folios limpios", 2) in [r[:2] for r in valores]
+
+
+def test_entrega_organizada_por_cliente_final(tmp_path):
+    """«<CLIENTE>/<folio>/<folio> ROL.pdf»: la carpeta del cliente final también liga el folio."""
+    wb = Workbook()
+    ws = wb.active
+    ws.title = GOB.HOJA
+    ws.append(["Proveedor (Emisor)", "Tipo", "Folio", "UUID", "Cliente final", "Concepto", "Subtotal", "IVA", "Total"])
+    ws.append(["PROV A S.A. DE C.V.", "Ingreso", "1463", UUID.upper(), "HOTEL ALFA", "Servicio", 100, 16, 116])
+    ws.append(["PROV B S.A. DE C.V.", "Ingreso", "1463", UUID.upper().replace("1A2B", "7C7C"), "OTRO CLIENTE", "S", 1, 0, 1])
+    wb.save(tmp_path / "g.xlsx")
+    fact = GOB.leer_gobernanza(tmp_path / "g.xlsx")
+    assert fact[0]["receptor"] == "HOTEL ALFA"                      # columna «Cliente final»
+    pdf = tmp_path / "ENTREGA" / "HOTEL ALFA" / "1463" / "1463 ENTREGABLE.pdf"
+    pdf.parent.mkdir(parents=True)
+    pdf.write_bytes(b"%PDF")
+    f, _, _ = GOB.ubicar(pdf, fact, tmp_path)
+    assert f is not None and f["emisor"].startswith("PROV A")      # el folio 1463 del cliente correcto
+    otro = tmp_path / "ENTREGA" / "CLIENTE Z" / "1463" / "1463 ENTREGABLE.pdf"
+    otro.parent.mkdir(parents=True)
+    otro.write_bytes(b"%PDF")
+    assert GOB.ubicar(otro, fact, tmp_path)[0] is None              # ni proveedor ni cliente: no se liga
