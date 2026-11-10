@@ -257,6 +257,18 @@ def _financiero(doc: Documento, ficha: Dict[str, str], nombre: str) -> List[Dict
                           "El desglose debe coincidir con el espejo de facturación.",
                           f"Corregir el {clave} de la pág. {pag} a {_f(g)}."))
 
+    # 24. IVA retenido (solo si la Gobernanza trae la columna)
+    g_ret = _num(ficha.get("iva_retenido"))
+    if g_ret is not None and (g_ret > TOLERANCIA or ret[0]):
+        doc_ret = ret[0] or 0.0
+        if abs(doc_ret - g_ret) > TOLERANCIA:
+            pag_r = ret[1] or tot[1] or sub[1]
+            out.append(_h(24, pag_r, "retención de IVA distinta a la Gobernanza", _f(doc_ret),
+                          f"El documento {'retiene ' + _f(doc_ret) if doc_ret else 'no muestra retención de IVA'}.",
+                          f"Gobernanza del folio {ficha.get('folio', '')}: IVA retenido {_f(g_ret)}.",
+                          "La retención de IVA debe coincidir con la del CFDI.",
+                          f"Ajustar la retención de IVA de la pág. {pag_r} a {_f(g_ret)} y el total neto."))
+
     # 24. Tratamiento de IVA (solo si el espejo trae el dato)
     g_sub, g_iva = gob["subtotal"], gob["iva"]
     if g_iva is not None and sub[0]:
@@ -307,7 +319,8 @@ def _lineas(doc: Documento):
 
 
 def _fechas(doc: Documento, ficha: Dict[str, str]) -> List[Dict[str, Any]]:
-    """28: fechas en un año posterior al CFDI o periodo de otro año; 40: fechas imposibles."""
+    """28: fechas en un año posterior al CFDI o periodo de otro año; 35: fechas u horas imposibles
+    (el 40, validación lógica, es de Producción: lo que se encuentra va al punto que corresponda)."""
     f = _fecha_cfdi(ficha)
     out, vistos = [], set()
 
@@ -323,13 +336,13 @@ def _fechas(doc: Documento, ficha: Dict[str, str]) -> List[Dict[str, Any]]:
                 fecha = dt.date(int(a), MESES[mes.lower()], int(d))
             except ValueError:
                 if 1 <= int(d) <= 31:
-                    agregar((40, m.group(0)), _h(40, pag, "fecha inexistente", m.group(0),
+                    agregar((35, m.group(0)), _h(35, pag, "fecha inexistente", m.group(0),
                                                  f"La fecha «{m.group(0)}» no existe en el calendario.",
                                                  "Calendario.", "Una fecha imposible le resta credibilidad a la operación.",
                                                  f"Corregir «{m.group(0)}» (pág. {pag}) por la fecha real."))
                 continue
             if dia_sem and clave_busqueda(dia_sem) != DIAS[fecha.weekday()]:
-                agregar((40, m.group(0)), _h(40, pag, "día de la semana no corresponde a la fecha", m.group(0),
+                agregar((35, m.group(0)), _h(35, pag, "día de la semana no corresponde a la fecha", m.group(0),
                                              f"«{m.group(0)}»: esa fecha cae en {DIAS[fecha.weekday()]}.",
                                              "Calendario.", "La fecha y el día de la semana no coinciden.",
                                              f"Corregir el día o la fecha en «{m.group(0)}» (pág. {pag})."))
@@ -353,7 +366,7 @@ def _fechas(doc: Documento, ficha: Dict[str, str]) -> List[Dict[str, Any]]:
                                     f"Corregir el periodo de la pág. {pag} al de la operación facturada."))
         m = RE_HORAS_DIA.search(ln)
         if m and int(m.group(1)) > 24:
-            agregar((40, m.group(0)), _h(40, pag, "más de 24 horas al día", m.group(0),
+            agregar((35, m.group(0)), _h(35, pag, "más de 24 horas al día", m.group(0),
                                          f"El documento dice «{m.group(0)}».", "Un día tiene 24 horas.",
                                          "Una cantidad imposible resta credibilidad.",
                                          f"Corregir «{m.group(0)}» (pág. {pag})."))
@@ -586,6 +599,63 @@ def _confidencialidad(doc: Documento, ficha: Dict[str, str], espejo: Dict[str, s
     return out
 
 
+# ------------------------------------------------- Pto 25: ortografía (tildes)
+# Solo lo inequívoco: palabras que sin tilde no existen. Quedan fuera las que sin tilde son otra
+# palabra válida, casi siempre un verbo (publico, numero, practica, calculo, limite, tramite, articulo,
+# titulo, maquina, especifica, diagnostico, transito, periodo, mas, solo, este…): esas las juzgaría el
+# contexto, y una falsa alarma cuesta más que una omisión.
+TILDES = {w.replace("á", "a").replace("é", "e").replace("í", "i").replace("ó", "o").replace("ú", "u"): w
+          for w in """técnico técnica técnicos técnicas análisis también después además través según así aquí allí
+          área áreas código códigos método métodos metodología tecnología energía garantía garantías compañía
+          compañías categoría categorías auditoría auditorías económico económica económicos económicas básico
+          básica básicos básicas único única únicos únicas eléctrico eléctrica eléctricos eléctricas logística
+          estratégico estratégica estratégicos estratégicas jurídico jurídica jurídicos jurídicas lógico lógica
+          histórico histórica teléfono teléfonos crédito créditos régimen cálculos gráfico gráfica
+          gráficos gráficas diagnósticos órgano órganos característica características
+          específicos físico física físicos físicas químico química
+          químicos químicas mecánico mecánica mecánicos mecánicas automático automática automáticos automáticas
+          sistemático sistemática periódico periódica periódicos periódicas
+          vehículo vehículos artículos capítulos títulos
+          próximo próxima próximos próximas mínimo mínima máximo máxima óptimo óptima rápido rápida
+          fácil difícil útil útiles móvil móviles días día""".split()}
+RE_PALABRA = re.compile(r"[A-Za-zÁÉÍÓÚÜÑáéíóúüñ]{4,}")
+
+
+def _mismo_caso(original: str, correcta: str) -> str:
+    if original.isupper():
+        return correcta.upper()
+    if original[:1].isupper():
+        return correcta[:1].upper() + correcta[1:]
+    return correcta
+
+
+def ortografia(doc: Documento, ficha: Dict[str, str]) -> List[Dict[str, Any]]:
+    """Faltas de tilde, una por palabra y página. Las palabras que vienen literales del CFDI
+    (concepto, proveedor, cliente) no cuentan: la portada y la tabla deben copiarlas tal cual (pto 42)."""
+    literales = set(clave_busqueda(" ".join(str(ficha.get(k) or "") for k in
+                                            ("concepto", "proveedor", "cliente_final"))).split())
+    out, vistos = [], set()
+    for p in doc.paginas:
+        for m in RE_PALABRA.finditer(p.texto):
+            w = m.group(0)
+            low = w.lower()
+            if any(c in low for c in "áéíóú") or clave_busqueda(low) in literales:
+                continue
+            if len(low) >= 6 and low.endswith(("cion", "sion")):
+                correcta = low[:-2] + "ón"
+            else:
+                correcta = TILDES.get(low)
+            if not correcta or (p.numero, low) in vistos:
+                continue
+            vistos.add((p.numero, low))
+            correcta = _mismo_caso(w, correcta)
+            out.append({**_h(25, p.numero, "falta de tilde", w, f"«{w}» va con tilde: «{correcta}».",
+                             "Ortografía del español.", "Falta de ortografía (pto 25).",
+                             f"({w}) por ({correcta})"),
+                        "ortografia": True, "palabra": w, "correcta": correcta})
+    return out
+
+
 # ------------------------------------------------------------- entrada
 def revisar(doc: Documento, nombre: str, ficha: Dict[str, str],
             contexto: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
@@ -608,12 +678,15 @@ def revisar(doc: Documento, nombre: str, ficha: Dict[str, str],
     if contexto.get("espejo"):
         hs += _concepto_real(doc, ficha, contexto["espejo"])
         hs += _confidencialidad(doc, ficha, contexto["espejo"])
+    if contexto.get("ortografia"):
+        hs += ortografia(doc, ficha)
     return [{**h, "archivo": nombre} for h in hs]
 
 
 def folios_sin_entregable(archivos: Iterable[str], fichas: Dict[str, Dict[str, str]],
-                          proveedor_de: Dict[str, str]) -> List[Dict[str, Any]]:
-    """Punto 14, sobre todo el lote: un folio cuyo expediente no trae ENTREGABLE."""
+                          proveedor_de: Dict[str, str], tipo_documental=None) -> List[Dict[str, Any]]:
+    """Punto 14, sobre todo el lote: un folio cuyo expediente no trae ENTREGABLE. `tipo_documental`:
+    función (folio, uuid) → tipo de la Gobernanza espejo; el tipo «D» puede no traer entregable."""
     folios: Dict[Tuple[str, str], List[str]] = collections.defaultdict(list)
     for a in archivos:
         f = fichas.get(a, {})
@@ -624,6 +697,9 @@ def folios_sin_entregable(archivos: Iterable[str], fichas: Dict[str, Dict[str, s
     for (_, llave), docs in sorted(folios.items()):
         if not any(es_entregable(a, fichas.get(a)) for a in docs):
             primero = sorted(docs)[0]
+            f = fichas.get(primero, {})
+            if tipo_documental and str(tipo_documental(f.get("folio", ""), f.get("uuid", "")) or "").strip().upper() == "D":
+                continue
             out.append({**_h(14, "expediente", "folio sin ENTREGABLE", "",
                              f"El folio {fichas[primero].get('folio') or llave} solo trae {len(docs)} complemento(s).",
                              "Expediente del folio.", "Sin ENTREGABLE el folio no tiene su soporte principal.",

@@ -122,9 +122,9 @@ def test_fechas_imposibles_y_fuera_del_periodo():
                          "Turnos de 30 horas diarias", "Vigencia del contrato hasta mayo de 2027"), COMP, FICHA2)
     defectos = sorted((h["punto"], h["defecto"]) for h in hs)
     assert (28, "fecha en un año posterior al CFDI") in defectos           # 2028
-    assert (40, "día de la semana no corresponde a la fecha") in defectos  # el 26-may-2026 es martes
-    assert (40, "fecha inexistente") in defectos                           # 31 de abril
-    assert (40, "más de 24 horas al día") in defectos
+    assert (35, "día de la semana no corresponde a la fecha") in defectos  # el 26-may-2026 es martes (el 40 ya no se registra)
+    assert (35, "fecha inexistente") in defectos                           # 31 de abril
+    assert (35, "más de 24 horas al día") in defectos
     assert not any("2027" in h["cita"] for h in hs)                        # vigencia: fecha futura válida
 
 

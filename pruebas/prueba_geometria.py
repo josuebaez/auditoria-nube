@@ -58,16 +58,6 @@ def test_imagen_fuera_de_la_hoja(tmp_path):
     assert _puntos(GEO.revisar(_pdf(tmp_path / "a.pdf", imagen=(img, (560, 300, 660, 380))), "a.pdf")) == [12]
 
 
-def _blanco(ruta: Path, franjas: str) -> Path:
-    """El mismo logo como lo pone el Motor en portadas oscuras: en blanco sobre transparente y sin margen."""
-    pix = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 80, 60), True)
-    pix.set_rect(pix.irect, (255, 255, 255, 0))
-    for i in range(0, 80 if franjas == "v" else 60, 20):
-        pix.set_rect(fitz.IRect(i, 0, i + 10, 60) if franjas == "v" else fitz.IRect(0, i, 80, i + 10), (255, 255, 255, 255))
-    pix.save(str(ruta))
-    return ruta
-
-
 def _marcas(tmp_path):
     for pid, franjas in (("prov", "v"), ("otro-prov", "h")):
         (tmp_path / "assets" / pid / "marca").mkdir(parents=True)
@@ -75,13 +65,36 @@ def _marcas(tmp_path):
     return GEO.marcas(tmp_path / "assets")
 
 
-def test_logo_propio_aunque_venga_en_blanco(tmp_path):
+def test_logo_propio_con_sus_colores(tmp_path):
     marcas = _marcas(tmp_path)
     assert set(marcas) == {"prov", "otro-prov"}
     propio = _pdf(tmp_path / "a.pdf", imagen=(tmp_path / "assets/prov/marca/logo.png", (40, 30, 160, 110)))
     assert GEO.revisar(propio, "a.pdf", marcas, "prov") == []
-    blanco = _pdf(tmp_path / "b.pdf", imagen=(_blanco(tmp_path / "w.png", "v"), (40, 30, 160, 110)))
-    assert GEO.revisar(blanco, "b.pdf", marcas, "prov") == []
+
+
+def _azul(ruta: Path, blanco: bool = False) -> Path:
+    """Logo de franjas azules con margen blanco; `blanco`: la misma forma en blanco sobre transparente."""
+    pix = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 100, 60), blanco)
+    pix.set_rect(pix.irect, (255, 255, 255, 0) if blanco else (255, 255, 255))
+    for i in range(10, 90, 20):
+        pix.set_rect(fitz.IRect(i, 8, i + 10, 52), (255, 255, 255, 255) if blanco else (30, 80, 200))
+    pix.save(str(ruta))
+    return ruta
+
+
+def test_logo_propio_en_otro_color_es_hallazgo(tmp_path):
+    """Catálogo 9-nov (decisión del 10-nov): el logo debe respetar sus colores."""
+    d = tmp_path / "assets" / "prov" / "marca"
+    d.mkdir(parents=True)
+    _azul(d / "logo.png")
+    marcas = GEO.marcas(tmp_path / "assets")
+    igual = _pdf(tmp_path / "a.pdf", imagen=(d / "logo.png", (40, 30, 160, 110)))
+    assert GEO.revisar(igual, "a.pdf", marcas, "prov") == []
+    blanco = _pdf(tmp_path / "b.pdf", imagen=(_azul(tmp_path / "w.png", blanco=True), (40, 30, 160, 110)))
+    hs = GEO.revisar(blanco, "b.pdf", marcas, "prov")
+    assert _puntos(hs) == [18] and hs[0]["defecto"] == "logo en otro color"
+    assert GEO.miniatura(tmp_path / "assets", "prov").startswith(b"\x89PNG")
+    assert GEO.miniatura(tmp_path / "assets", "sin-logo") is None
 
 
 def test_logo_de_otro_proveedor(tmp_path):

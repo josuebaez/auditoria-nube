@@ -3,7 +3,8 @@
   11  texto fuera de la hoja o pegado al borde (cortado);
   12  imagen que se sale de la hoja;
   17  textos encimados en la portada (27 en las demás páginas);
-  18  logo de la portada que es el de OTRO proveedor del cliente (contra los logos fuente).
+  18  logo de la portada que es el de OTRO proveedor del cliente, o el del proveedor en otro color
+      (contra los logos fuente: el catálogo del 9-nov pide respetar sus colores).
 
 Las figuras decorativas que llegan al borde a propósito (portadas a sangre) no cuentan, ni las
 imágenes de fondo. Ante la duda no hay hallazgo: lo estético lo sigue viendo el modelo.
@@ -24,6 +25,7 @@ ENCIMADO = 0.5       # fracción del renglón más chico que tapa el otro
 REJILLA = 12         # casillas por lado de la huella de forma del logo
 UMBRAL_LOGO = 0.10   # diferencia de forma para considerar «el mismo logo»
 MARGEN_LOGO = 0.05   # cuánto más cerca del logo ajeno que del propio para marcarlo
+COLOR_LOGO = 80      # distancia RGB (0-441) entre colores promedio para decir «otro color»
 EXT_LOGO = (".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".pdf", ".svg")
 
 
@@ -87,11 +89,17 @@ def _encimados(n: int, renglones) -> List[Dict[str, Any]]:
 
 
 def _silueta(pix) -> Optional[Tuple[float, ...]]:
-    """Huella de la FORMA del logo, no de sus colores: el Motor lo pone a veces en blanco sobre el
-    fondo de la portada, o recortado sin el margen del archivo fuente. La figura sale de la
-    transparencia si la hay; si no, de lo que se distingue del color de las esquinas (el fondo). Se
-    recorta a la figura y se mide qué tanto de cada casilla de una cuadrícula de REJILLA×REJILLA
-    ocupa (más estable que los bits de _dhash con trazos delgados)."""
+    firma = _firma(pix)
+    return firma[0] if firma else None
+
+
+def _firma(pix) -> Optional[Tuple[Tuple[float, ...], Tuple[int, ...]]]:
+    """(forma, color) del logo. La FORMA no depende de los colores (el Motor lo pone a veces en
+    blanco sobre el fondo de la portada, o recortado sin el margen del archivo fuente): la figura sale
+    de la transparencia si la hay; si no, de lo que se distingue del color de las esquinas (el fondo).
+    Se recorta a la figura y se mide qué tanto de cada casilla de una cuadrícula de REJILLA×REJILLA
+    ocupa (más estable que los bits de _dhash con trazos delgados). El COLOR es el promedio de la
+    figura: con él se distingue el mismo logo en otro color."""
     if pix.colorspace and pix.colorspace.n not in (1, 3):
         pix = fitz.Pixmap(fitz.csRGB, pix)
     while max(pix.width, pix.height) > 256:
@@ -110,6 +118,13 @@ def _silueta(pix) -> Optional[Tuple[float, ...]]:
     ys = [i // w for i, f in enumerate(figura) if f]
     if len(xs) < 20:
         return None
+    suma = [0, 0, 0]
+    for i, f in enumerate(figura):
+        if f:
+            px = s[i * n:i * n + color]
+            for k in range(3):
+                suma[k] += px[k] if color >= 3 else px[0]
+    tono = tuple(round(x / len(xs)) for x in suma)
     x0, x1, y0, y1 = min(xs), max(xs) + 1, min(ys), max(ys) + 1
     if x1 - x0 < REJILLA or y1 - y0 < REJILLA:
         return None
@@ -120,7 +135,11 @@ def _silueta(pix) -> Optional[Tuple[float, ...]]:
             i, j = x0 + c * (x1 - x0) // REJILLA, x0 + (c + 1) * (x1 - x0) // REJILLA
             celdas = [figura[y * w + x] for y in range(a, b) for x in range(i, j)]
             out.append(sum(celdas) / len(celdas))
-    return tuple(out)
+    return tuple(out), tono
+
+
+def _distancia_color(a: Tuple[int, ...], b: Tuple[int, ...]) -> float:
+    return sum((x - y) ** 2 for x, y in zip(a, b)) ** 0.5
 
 
 def _diferencia(a: Tuple[float, ...], b: Tuple[float, ...]) -> float:
@@ -128,9 +147,9 @@ def _diferencia(a: Tuple[float, ...], b: Tuple[float, ...]) -> float:
     return sum(abs(x - y) for x, y in zip(a, b)) / len(a)
 
 
-def marcas(assets: Optional[Path]) -> Dict[str, List[Tuple[float, ...]]]:
-    """Huellas de los logos fuente de cada proveedor (assets/<proveedor_id>/marca/*); los logos del
-    cliente que no se asociaron a un proveedor de la Gobernanza vienen en assets/_otros/marca."""
+def marcas(assets: Optional[Path]) -> Dict[str, List[Tuple[Tuple[float, ...], Tuple[int, ...]]]]:
+    """Forma y color de los logos fuente de cada proveedor (assets/<proveedor_id>/marca/*); los logos
+    del cliente que no se asociaron a un proveedor de la Gobernanza vienen en assets/_otros/marca."""
     if not assets or not assets.is_dir():
         return {}
     out = {}
@@ -141,14 +160,39 @@ def marcas(assets: Optional[Path]) -> Dict[str, List[Tuple[float, ...]]]:
     return out
 
 
-def _huella_archivo(f: Path) -> Optional[Tuple[float, ...]]:
+def _pix_archivo(f: Path):
+    if f.suffix.lower() in (".pdf", ".svg"):
+        with fitz.open(str(f)) as d:
+            return d[0].get_pixmap(alpha=True)
+    return fitz.Pixmap(str(f))
+
+
+def _huella_archivo(f: Path) -> Optional[Tuple[Tuple[float, ...], Tuple[int, ...]]]:
     try:
-        if f.suffix.lower() in (".pdf", ".svg"):
-            with fitz.open(str(f)) as d:
-                return _silueta(d[0].get_pixmap(alpha=True))
-        return _silueta(fitz.Pixmap(str(f)))
+        return _firma(_pix_archivo(f))
     except Exception:  # noqa: BLE001 - un archivo que no es imagen no detiene la revisión
         return None
+
+
+def miniatura(assets: Optional[Path], proveedor: str, lado: int = 160) -> Optional[bytes]:
+    """PNG chico del logo fuente del proveedor, para que el modelo compare el de la portada (pto 18)
+    cuando el código no pudo confirmarlo: unos 30 tokens de imagen."""
+    d = assets / proveedor / "marca" if assets and proveedor else None
+    if not d or not d.is_dir():
+        return None
+    for f in sorted(d.rglob("*")):
+        if f.suffix.lower() not in EXT_LOGO:
+            continue
+        try:
+            pix = _pix_archivo(f)
+            if pix.colorspace and pix.colorspace.n not in (1, 3):
+                pix = fitz.Pixmap(fitz.csRGB, pix)
+            while max(pix.width, pix.height) > lado:
+                pix.shrink(1)
+            return pix.tobytes("png")
+        except Exception:  # noqa: BLE001
+            continue
+    return None
 
 
 def _imagen(doc, xref: int):
@@ -167,15 +211,17 @@ def _imagen(doc, xref: int):
     return pix
 
 
-def _logo(pg, proveedor: str, marcas: Dict[str, List[Tuple[float, ...]]]) -> List[Dict[str, Any]]:
-    """¿El logo de la portada es el de OTRO proveedor del cliente? El Motor suele poner variantes
-    redibujadas del logo (en blanco, recortado, con otras proporciones) que ninguna medida de forma
-    confirma como «el mismo», así que solo se marca cuando una imagen de la portada se parece mucho a
-    un logo ajeno y claramente más que a los del proveedor. Lo demás (sin logo, logo dudoso) lo ve
-    el modelo."""
+def _logo(pg, proveedor: str, marcas: Dict[str, List[Tuple[Tuple[float, ...], Tuple[int, ...]]]]
+          ) -> List[Dict[str, Any]]:
+    """¿El logo de la portada es el del proveedor con sus colores? Se marca (una vez por archivo):
+    · el logo del proveedor en OTRO COLOR (la misma forma, otro color promedio: p. ej. en blanco);
+    · el logo de OTRO proveedor del cliente: una imagen que se parece mucho a un logo ajeno y
+      claramente más que a los del proveedor.
+    Las variantes redibujadas que ninguna medida de forma confirma (recortadas, con otras
+    proporciones) y la falta de logo las ve el modelo, con la miniatura del logo fuente."""
     propios = marcas.get(proveedor, [])
     ajenos = {k: v for k, v in marcas.items() if k != proveedor}
-    if not propios or not ajenos:
+    if not propios:
         return []
     r = pg.rect
     vistos, sospechoso = set(), ""
@@ -186,15 +232,27 @@ def _logo(pg, proveedor: str, marcas: Dict[str, List[Tuple[float, ...]]]) -> Lis
             continue
         vistos.add(x)
         try:
-            h = _silueta(_imagen(pg.parent, x))
+            h = _firma(_imagen(pg.parent, x))
         except Exception:  # noqa: BLE001
             h = None
         if h is None:
             continue
-        dp = min(_diferencia(h, ref) for ref in propios)
-        if dp <= UMBRAL_LOGO:
-            return []  # el logo del proveedor sí está en la portada
-        quien, da = min(((k, min(_diferencia(h, ref) for ref in v)) for k, v in ajenos.items()), key=lambda x: x[1])
+        forma, tono = h
+        dp, ref_tono = min(((_diferencia(forma, f), t) for f, t in propios), key=lambda x: x[0])
+        if dp <= UMBRAL_LOGO:  # el logo del proveedor sí está en la portada: ¿con sus colores?
+            if _distancia_color(tono, ref_tono) <= COLOR_LOGO:
+                return []
+            return [_h(18, 1, "logo en otro color", "",
+                       f"El logo de la portada es el del proveedor, pero en otro color "
+                       f"(RGB promedio {tono} contra {ref_tono} del logo fuente).",
+                       "Logo fuente del proveedor entregado con el lote.",
+                       "El logo debe respetar sus colores: uno distinto (otro color u otra imagen) es hallazgo.",
+                       "Sustituir el logo de la portada (pág. 1) por el logo fuente del proveedor "
+                       "con sus colores originales.")]
+        if not ajenos:
+            continue
+        quien, da = min(((k, min(_diferencia(forma, f) for f, _ in v)) for k, v in ajenos.items()),
+                        key=lambda x: x[1])
         if da <= UMBRAL_LOGO and da + MARGEN_LOGO <= dp:
             sospechoso = sospechoso or quien
     if not sospechoso:

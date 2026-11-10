@@ -20,6 +20,10 @@ CAMPOS = {
     "metodo_pago": ("metodo_pago", "forma_pago", "tipo_pago"),
     "regimen": ("emisor_regimen", "regimen_fiscal", "regimen"),
     "moneda": ("moneda",),
+    "iva_retenido": ("iva_retenido",),
+    "isr_retenido": ("isr_retenido",),
+    "tipo_comprobante": ("tipo_comprobante",),  # I = ingreso, P = pago (REP): este no se audita
+    "cancelado": ("cancelado",),                # «sí» si la factura está cancelada ante el SAT
 }
 
 
@@ -28,6 +32,8 @@ def campo(op: Dict[str, Any], nombre: str) -> str:
         v = op.get(k)
         if isinstance(v, dict):
             v = v.get("nombre") or v.get("rfc")
+        if isinstance(v, bool):
+            v = "sí" if v else ""
         if v not in (None, ""):
             return str(v)
     return ""

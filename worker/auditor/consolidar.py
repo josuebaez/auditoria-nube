@@ -3,16 +3,22 @@
 El Motor (capa 1) ya no entra salvo que el perfil diga `usar_motor: true`: sus reglas son las
 de fabricar los documentos, no las de la skill de auditoría, y daban falsos positivos.
 
-Formato acordado (ajustes vigentes al 9-oct-2026):
+Formato acordado (catálogo del 9-nov-2026; el perfil dice qué aplica):
+  RESUMEN     primera hoja: totales, hallazgos por proveedor y por punto, los 5 defectos más
+              frecuentes y, desde la versión 2, los totales del COMPARATIVO.
   HALLAZGOS   una fila por archivo con hallazgo. A–D fijas (CLIENTE INICIAL,
               CLIENTE FINAL, FOLIO, NOMBRE DEL ARCHIVO) y, por grupo (VISUALES,
-              CRUCE DE INFORMACIÓN, ARITMÉTICA, REDACCIÓN, OTROS), tres columnas:
-              DETALLE | ACCIÓN CORRECTIVA | IMAGEN. Los masivos también van en
-              la fila de su archivo, en rojo con [MASIVO], y la fila en azul claro.
+              CRUCE DE INFORMACIÓN, ARITMÉTICA, GRAMÁTICA, REDACCIÓN, OTROS), tres columnas:
+              DETALLE | ACCIÓN CORRECTIVA | IMAGEN. Los grupos sin hallazgos en el lote no salen.
+              Con `masivos_en_fila` los masivos también van en la fila (en rojo, fila azul);
+              sin él, un hallazgo va en un solo lugar.
   IMÁGENES    hallazgos del pto 20 (no aparecen en HALLAZGOS).
-  MASIVOS     un renglón por (proveedor + punto + defecto) en 4 o más archivos.
+  MASIVOS     un renglón por (proveedor + punto + defecto) en 4 o más archivos, y los grupos de
+              clones del pto 46 de 4 o más documentos (con todos sus proveedores).
+  ORTOGRAFÍA  faltas de tilde (código): «(incorrecta) por (correcta)».
   FOLIOS      todos los folios, criterio BIENES/SERVICIOS/MIXTO y conteo.
   CONTROL DE FALSOS POSITIVOS   descartes con su motivo y puntos limpios.
+  CIERRE DE HALLAZGOS  desde la versión 2: por punto, qué se hizo y cuántos casos quedan.
   COMPARATIVO desde la versión 2: CORREGIDO / PERSISTE / NUEVO / REUBICADO.
 
 El libro no lleva fórmulas y no debe pasar por LibreOffice (borra el rojo).
@@ -48,6 +54,7 @@ from . import extraccion as EX
 from . import forma as FO
 from . import fuentes as FU
 from . import imagenes as IM
+from . import moldes as MO
 from .perfil import P
 from .nube import Nube
 from .paquete import cargar_jsonl, leer_manifiesto, materializar, prefijo_capa2, prefijo_resultados
@@ -75,6 +82,18 @@ def _clave_defecto(h: Dict[str, Any]) -> str:
     base = h.get("defecto") or h.get("regla") or P().puntos.get(h["punto"], {}).get("nombre", "")
     base = re.sub(r"[«»\"'“”]|\d+", " ", str(base).lower())
     return " ".join(EX.clave_busqueda(base).split()[:8])
+
+
+def _columna(h: Dict[str, Any]) -> str:
+    """Grupo de columnas del hallazgo: el del punto, salvo el pto 25 de gramática (columna I)."""
+    if int(h["punto"]) == 25 and str(h.get("tipo") or "").lower().startswith("gram") and "I" in P().grupos:
+        return "I"
+    return P().columna(h["punto"])
+
+
+def fuera_de_alcance(ficha: Dict[str, Any]) -> bool:
+    """REP (complemento de pago) o factura cancelada: el catálogo no los audita."""
+    return bool(ficha.get("cancelado")) or str(ficha.get("tipo_comprobante") or "").upper() == "P"
 
 
 def _pag(h: Dict[str, Any]) -> str:
@@ -251,6 +270,8 @@ def bitacora_visualizaciones(m: Dict[str, Any], bit: Dict[str, Dict[str, Any]], 
             e.update(generada=False, motivo="El documento no pasó por la segunda revisión.")
         elif b.get("ilegible"):
             e.update(generada=False, motivo="PDF ilegible (pto 16).")
+        elif b.get("fuera_de_alcance"):
+            e.update(generada=False, motivo="REP o factura cancelada: no se audita.")
         elif b.get("copia_de"):
             e.update(generada=True, motivo=f"Copia exacta de «{b['copia_de']}»: se usó su revisión.")
         else:
@@ -299,11 +320,34 @@ def forma_vigente(nube: Nube, m: Dict[str, Any], archivos_ia: set,
         if cache[sha] is not None:
             ficha = fichas.get(a, {})
             contexto = {"otros": otros,
-                        "espejo": espejo.ficha(ficha.get("folio", ""), ficha.get("uuid", "")) if espejo else None}
+                        "espejo": espejo.ficha(ficha.get("folio", ""), ficha.get("uuid", "")) if espejo else None,
+                        "ortografia": bool((P().get("ortografia") or {}).get("activo"))}
             out += FO.revisar(cache[sha], a, ficha, contexto)
+    tipo_d = (lambda folio, uuid: (espejo.ficha(folio, uuid) or {}).get("tipo_documental")) if espejo else None
     out += FO.folios_sin_entregable(m["archivos"], fichas,
-                                    {n: i.get("proveedor", "") for n, i in m["archivos"].items()})
+                                    {n: i.get("proveedor", "") for n, i in m["archivos"].items()}, tipo_d)
     return out
+
+
+# ------------------------------------------------------------------ punto 46
+def moldes(m: Dict[str, Any], fichas: Dict[str, Dict[str, str]], cap: "Capturas",
+           excluir: set) -> Tuple[List[Dict[str, Any]], List[List[Any]]]:
+    """Templetes y esqueletos únicos sobre TODO el lote y entre todos los proveedores (sin modelo).
+    En versiones nuevas se recalcula completo: un documento corregido puede quedar igual a otro."""
+    cfg = P().get("moldes") or {}
+    huellas = []
+    for a in sorted(set(m["archivos"]) - excluir):
+        doc = cap._doc(a)
+        if doc is None:
+            continue
+        f = fichas.get(a, {})
+        try:
+            huellas.append(MO.huella(doc, a, m["archivos"][a].get("proveedor") or f.get("proveedor", ""),
+                                     f.get("folio", ""),
+                                     [f.get("proveedor", ""), f.get("cliente_final", ""), f.get("concepto", "")], cfg))
+        except Exception as e:  # noqa: BLE001 - un PDF raro no detiene el Excel
+            print(f"aviso: no se pudo medir el molde de {a}: {e}", flush=True)
+    return MO.hallazgos(huellas, cfg)
 
 
 # ------------------------------------------------------------------ punto 33
@@ -535,19 +579,24 @@ def _celda(ws, fila: int, col: int, valor: Any) -> None:
 
 
 def _hoja_hallazgos(wb, filas: Dict[str, List[Dict[str, Any]]], fichas: Dict[str, Dict[str, str]],
-                    cap: Capturas) -> int:
+                    cap: Capturas) -> Tuple[int, List[str]]:
+    """Devuelve las filas escritas y los grupos de columnas que se quitaron por no tener hallazgos."""
     ws = wb.active
     ws.title = "HALLAZGOS"
+    en_fila = P().formato("masivos_en_fila", True)
+    visibles = {a: [h for h in v if h["punto"] != 20 and (en_fila or not h.get("es_masivo"))] for a, v in filas.items()}
+    usadas = {_columna(h) for v in visibles.values() for h in v}
+    grupos = [(letra, g) for letra, g in sorted(P().grupos.items()) if letra in usadas]
+    quitados = [g for letra, g in sorted(P().grupos.items()) if letra not in usadas]
     cols = ["CLIENTE INICIAL", "CLIENTE FINAL", "FOLIO", "NOMBRE DEL ARCHIVO"]
     anchos = [24, 24, 10, 42]
-    for letra, grupo in P().grupos.items():
+    for letra, grupo in grupos:
         cols += [f"DETALLE · {grupo}", f"ACCIÓN CORRECTIVA · {grupo}", f"IMAGEN · {grupo}"]
         anchos += [55, 50, 34]
     _encabezados(ws, cols, anchos)
     fila = 1
-    for archivo in sorted(filas):
-        en_fila = P().formato("masivos_en_fila", True)
-        hs = [h for h in filas[archivo] if h["punto"] != 20 and (en_fila or not h.get("es_masivo"))]
+    for archivo in sorted(visibles):
+        hs = visibles[archivo]
         if not hs:
             continue
         fila += 1
@@ -556,8 +605,8 @@ def _hoja_hallazgos(wb, filas: Dict[str, List[Dict[str, Any]]], fichas: Dict[str
             _celda(ws, fila, i, v)
         alto = 30.0
         hay_masivo = False
-        for gi, letra in enumerate(P().grupos):
-            del_grupo = [h for h in hs if P().columna(h["punto"]) == letra]
+        for gi, (letra, _) in enumerate(grupos):
+            del_grupo = [h for h in hs if _columna(h) == letra]
             normales = [h for h in del_grupo if not h.get("es_masivo")]
             masivos = [h for h in del_grupo if h.get("es_masivo")]
             if not del_grupo:
@@ -585,7 +634,100 @@ def _hoja_hallazgos(wb, filas: Dict[str, List[Dict[str, Any]]], fichas: Dict[str
                 ws.cell(row=fila, column=c).fill = AZUL
     ws.freeze_panes = "E2"
     ws.auto_filter.ref = f"A1:{get_column_letter(len(cols))}{max(1, fila)}"
-    return fila - 1
+    return fila - 1, quitados
+
+
+def _hoja_ortografia(wb, orto: List[Dict[str, Any]], fichas) -> None:
+    """Solo faltas de ortografía (tildes), con la palabra correcta: «(incorrecta) por (correcta)»."""
+    ws = wb.create_sheet("ORTOGRAFÍA")
+    _encabezados(ws, ["FOLIO", "ARCHIVO", "PÁGINA", "PALABRA INCORRECTA", "ACCIÓN CORRECTIVA"], [10, 60, 8, 26, 40])
+    for h in sorted(orto, key=lambda x: (x["archivo"], int(x["pagina"]), x["palabra"])):
+        ws.append([fichas.get(h["archivo"], {}).get("folio", ""), h["archivo"], h["pagina"], h["palabra"],
+                   f"({h['palabra']}) por ({h['correcta']})"])
+    ws.freeze_panes = "A2"
+
+
+def _hoja_resumen(wb, datos: Dict[str, Any], hs: List[Dict[str, Any]], comparativo: Dict[str, int]) -> None:
+    """Primera hoja: totales del lote, hallazgos por proveedor y por punto (incluye masivos e
+    imágenes), los 5 defectos más frecuentes y, desde la versión 2, los totales del COMPARATIVO."""
+    ws = wb.create_sheet("RESUMEN", 0)
+    negrita = Font(bold=True)
+
+    def titulo(t):
+        ws.append([])
+        ws.append([t])
+        ws.cell(row=ws.max_row, column=1).font = Font(bold=True, size=12)
+
+    def tabla(cols, filas):
+        ws.append(cols)
+        for c in ws[ws.max_row]:
+            c.font = Font(bold=True, color="FFFFFF")
+            c.fill = ENCABEZADO
+        for f in filas:
+            ws.append(f)
+    ws.append([f"RESUMEN · {datos['lote']} · {datos['version']}"])
+    ws["A1"].font = Font(bold=True, size=14)
+    titulo("Totales del lote")
+    for k, v in (("Folios auditados", datos["folios"]), ("Folios con hallazgo", datos["folios_con_hallazgo"]),
+                 ("Folios limpios", datos["folios"] - datos["folios_con_hallazgo"]),
+                 ("Archivos auditados", datos["archivos"]), ("Archivos con hallazgo", datos["archivos_con_hallazgo"]),
+                 ("Hallazgos (incluye masivos e imágenes)", len(hs)), ("Hallazgos masivos (renglones)", datos["masivos"]),
+                 ("Faltas de ortografía (hoja ORTOGRAFÍA)", datos["ortografia"]),
+                 ("Documentos que la IA no alcanzó a analizar", datos["pendientes_ia"])):
+        ws.append([k, v])
+        ws.cell(row=ws.max_row, column=1).font = negrita
+    if datos.get("columnas_quitadas"):
+        ws.append(["Columnas sin hallazgos (no salen en HALLAZGOS)", ", ".join(datos["columnas_quitadas"])])
+    titulo("Hallazgos por proveedor")
+    por_prov: Dict[str, List[Dict[str, Any]]] = collections.defaultdict(list)
+    for h in hs:
+        por_prov[h.get("proveedor") or "(sin proveedor)"].append(h)
+    tabla(["PROVEEDOR", "HALLAZGOS", "ARCHIVOS CON HALLAZGO"],
+          [[p, len(v), len({h["archivo"] for h in v})] for p, v in sorted(por_prov.items(), key=lambda x: -len(x[1]))])
+    titulo("Hallazgos por punto del catálogo")
+    por_punto: Dict[int, List[Dict[str, Any]]] = collections.defaultdict(list)
+    for h in hs:
+        por_punto[h["punto"]].append(h)
+    tabla(["PUNTO", "NOMBRE", "HALLAZGOS", "ARCHIVOS"],
+          [[p, P().nombre(p), len(v), len({h["archivo"] for h in v})] for p, v in sorted(por_punto.items())])
+    titulo("Los 5 defectos más frecuentes")
+    defectos: Dict[Tuple, List[Dict[str, Any]]] = collections.defaultdict(list)
+    for h in hs:
+        defectos[(h["punto"], _clave_defecto(h))].append(h)
+    top = sorted(defectos.items(), key=lambda x: -len({h["archivo"] for h in x[1]}))[:5]
+    tabla(["PUNTO", "DESCRIPCIÓN", "ARCHIVOS"],
+          [[f"{p} · {P().nombre(p)}", v[0].get("defecto") or v[0].get("detectado", ""), len({h["archivo"] for h in v})]
+           for (p, _), v in top])
+    if comparativo:
+        titulo("Comparativo contra la versión anterior")
+        for k in ("CORREGIDO", "PERSISTE", "NUEVO", "NUEVO (catálogo)", "REUBICADO"):
+            ws.append([k, comparativo.get(k, 0)])
+    ws.column_dimensions["A"].width = 46
+    ws.column_dimensions["B"].width = 60
+    ws.column_dimensions["C"].width = 14
+    ws.column_dimensions["D"].width = 12
+
+
+def _hoja_cierre(wb, previos: List[Dict[str, Any]], actuales: List[Dict[str, Any]], total_archivos: int) -> None:
+    """Desde la versión 2: por punto, qué se hizo (corregido, persiste, nuevo) y cuántos casos quedan."""
+    ws = wb.create_sheet("CIERRE DE HALLAZGOS")
+    _encabezados(ws, ["PUNTO", "HALLAZGO EN LA VERSIÓN ANTERIOR", "QUÉ SE HIZO", f"ESTADO EN LOS {total_archivos}"],
+                 [30, 34, 60, 34])
+    prev: Dict[int, set] = collections.defaultdict(set)
+    act: Dict[int, List[Dict[str, Any]]] = collections.defaultdict(list)
+    for h in previos:
+        if not h.get("ortografia"):
+            prev[int(h["punto"])].add(h["archivo"])
+    for h in actuales:
+        act[h["punto"]].append(h)
+    for p in sorted(set(prev) | set(act)):
+        a = {h["archivo"] for h in act.get(p, [])}
+        hecho = (f"Corregido en {len(prev[p] - a)} archivo(s); persiste en {len(prev[p] & a)}; "
+                 f"nuevo en {len(a - prev[p])}.")
+        estado = (f"CERRADO · 0 casos en {total_archivos}" if not a
+                  else f"{len(act[p])} caso(s) en {len(a)} archivo(s)")
+        ws.append([f"{p} · {P().nombre(p)}", f"{len(prev[p])} archivo(s)" if prev[p] else "—", hecho, estado])
+    ws.freeze_panes = "A2"
 
 
 def _hoja_imagenes(wb, hs: List[Dict[str, Any]], fichas, cap: Capturas) -> int:
@@ -935,7 +1077,7 @@ def _hoja_control(wb, descartados, omitidos_c1: collections.Counter, errores, to
                  [10, 45, 70, 70])
     for p, n in sorted(omitidos_c1.items()):
         ws.append([p, "(todos)", f"{n} caso(s) del auditor del Motor",
-                   "Ajuste 3-oct-2026: ortografía y gramática no se reportan."])
+                   "Ortografía y gramática: las revisa la auditoría propia (código y modelo), no el Motor."])
     for d in descartados:
         ws.append([d.get("punto"), d.get("archivo", ""), d.get("candidato", ""), d.get("motivo", "")])
     for e in errores:  # el detalle técnico queda en resultados/.../capa2/errores/
@@ -996,6 +1138,16 @@ def _hoja_comparativo(wb, previos: List[Dict[str, Any]], actuales: List[Dict[str
         ws.column_dimensions[get_column_letter(i)].width = w
     ws.freeze_panes = ws.cell(row=_start + 1, column=1)
     return dict(resumen)
+
+
+def _csv46(filas: List[List[Any]]) -> bytes:
+    """PTO46_GRUPOS.csv: cada par de documentos con su % por medida y su grupo (prueba del pto 46)."""
+    out = io.StringIO()
+    w = csv.writer(out)
+    w.writerow(["ARCHIVO A", "FOLIO A", "PROVEEDOR A", "ARCHIVO B", "FOLIO B", "PROVEEDOR B", "NIVEL",
+                "TEXTO", "ESQUELETO", "TEMPLETE", "GRUPO"])
+    w.writerows(filas)
+    return out.getvalue().encode("utf-8-sig")
 
 
 # ---------------------------------------------------------------- principal
@@ -1073,22 +1225,47 @@ def ejecutar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
     hs, desc_revisora, por_revisar = aplicar_revision(m, hs, casos_img, dictamenes, manuales)
     descartados += desc_revisora
 
-    # 3. Enriquecer, punto 33, deduplicar
+    # 3. Enriquecer, puntos 33 y 46, alcance, deduplicar
     folio_de = {n: f.get("folio", "") for n, f in fichas.items()}
     hs += _repetidos(nube, m, m["archivos"], folio_de)
+    fuera = {a for a in m["archivos"] if fuera_de_alcance(fichas.get(a, {}))} if 47 in P().puntos else set()
+    if fuera:  # REP o factura cancelada: no se auditan; un hallazgo para retirar el documento
+        hs = [h for h in hs if h["archivo"] not in fuera]
+        for a in sorted(fuera):
+            rep = str(fichas[a].get("tipo_comprobante") or "").upper() == "P"
+            que = "un complemento de pago (REP)" if rep else "una factura cancelada"
+            hs.append({"origen": "expediente", "punto": 47, "archivo": a, "pagina": "documento",
+                       "defecto": "documento de un REP o de una factura cancelada", "cita": "",
+                       "detectado": f"El documento sustenta {que} (folio {fichas[a].get('folio', '')}).",
+                       "contraste": "Gobernanza: " + ("tipo Pago (REP)." if rep else "estatus SAT Cancelado."),
+                       "porque": "Los REP y las facturas canceladas no llevan entregable: ante el SAT la operación "
+                                 "no existe o ya está documentada por la factura original.",
+                       "accion": f"Retirar «{Path(a).name}» del expediente"
+                                 + ("." if rep else "; si la factura se sustituyó, amarrar el entregable al UUID de la nueva.")})
+    cap = Capturas(nube, m, dir_tarea)
+    csv46: List[List[Any]] = []
+    if 46 in P().puntos:
+        h46, csv46 = moldes(m, fichas, cap, fuera)
+        hs += h46
     for h in hs:
         h["punto"] = int(h["punto"])
         f = fichas.get(h["archivo"], {})
         h["proveedor"] = m["archivos"].get(h["archivo"], {}).get("proveedor") or f.get("proveedor", "")
         h["folio"] = h.get("folio") or f.get("folio", "")
     hs = [h for h in _dedupe(hs) if h["archivo"] in m["archivos"]]
+    orto = [h for h in hs if h.get("ortografia")]  # van a su hoja, no a HALLAZGOS
+    hs = [h for h in hs if not h.get("ortografia")]
 
-    # 4. Masivos: proveedor + punto + defecto en >= umbral archivos
+    # 4. Masivos: proveedor + punto + defecto en >= umbral archivos. Los clones del pto 46 se agrupan
+    # por su grupo (puede abarcar varios proveedores: se escriben sus nombres, nunca «varios»).
+    umbral_m = int(P().get("umbral_masivo", 4))
     grupos: Dict[Tuple, List[Dict[str, Any]]] = collections.defaultdict(list)
     for h in hs:
-        if h["punto"] != 20:
+        if h["punto"] == 46:
+            grupos[(", ".join(h.get("grupo46_proveedores") or [h["proveedor"]]), 46, f"grupo {h.get('grupo46')}")].append(h)
+        elif h["punto"] != 20:
             grupos[(h["proveedor"], h["punto"], _clave_defecto(h))].append(h)
-    masivos = {k: v for k, v in grupos.items() if len({h["archivo"] for h in v}) >= int(P().get("umbral_masivo", 4))}
+    masivos = {k: v for k, v in grupos.items() if len({h["archivo"] for h in v}) >= umbral_m}
     for v in masivos.values():
         for h in v:
             h["es_masivo"] = True
@@ -1103,12 +1280,13 @@ def ejecutar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
         por_archivo[h["archivo"]].append(h)
     conteo = {a: len(v) for a, v in por_archivo.items()}
 
-    cap = Capturas(nube, m, dir_tarea)
     wb = Workbook()
-    filas = _hoja_hallazgos(wb, por_archivo, fichas, cap)
+    filas, quitados = _hoja_hallazgos(wb, por_archivo, fichas, cap)
     n_img = _hoja_imagenes(wb, [h for h in hs if h["punto"] == 20], fichas, cap)
     detalle_masivos = _hoja_masivos(wb, masivos, fichas, cap)
     n_folios = _hoja_folios(wb, refs, m, conteo, criterios, paginas, fuentes)
+    if orto:
+        _hoja_ortografia(wb, orto, fichas)
     _hoja_control(wb, descartados, omitidos, errores, hs)
     ws_c = wb["CONTROL DE FALSOS POSITIVOS"]
     for n, f in fuentes.items():
@@ -1125,6 +1303,9 @@ def ejecutar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
                      f"(render.max_paginas_por_pdf). Detalle en BITACORA_VISUALIZACIONES.json."])
     comparativo = _hoja_comparativo(wb, previos, hs, fichas, puntos_previos if m.get("version_previa") else set()) \
         if m.get("version_previa") else {}
+    if m.get("version_previa"):
+        _hoja_cierre(wb, previos, hs, len(m["archivos"]))
+    folios_con = {fichas.get(a, {}).get("folio") or a for a in por_archivo}
 
     cliente = re.sub(r"[^A-Z0-9]+", "_", nube.cfg.cliente_nombre.upper()).strip("_")
     nombre_xlsx = f"AUDITORIA_{cliente}_{m['lote']}_{m['version'].upper()}.xlsx"
@@ -1146,10 +1327,13 @@ def ejecutar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
         "omitidos_capa1": sum(omitidos.values()), "por_revisar": len(por_revisar),
         "paginas_sin_revision_visual": len(sin_render), "intento_capa2": pref_c2.rsplit("/capa2", 1)[1].strip("/") or None,
         "capturas": cap.total, "comparativo": comparativo,
+        "folios_con_hallazgo": len(folios_con), "ortografia": len(orto), "columnas_quitadas": quitados,
+        "grupos_pto46": len({h["grupo46"] for h in hs if h["punto"] == 46}), "fuera_de_alcance": len(fuera),
         "por_punto": dict(collections.Counter(str(h["punto"]) for h in hs)),
         "perfil": P().ref, "perfil_puntos": sorted(P().puntos),
         "fuentes": {n: f.archivos for n, f in fuentes.items() if f.hay_datos},
     }
+    _hoja_resumen(wb, resumen, hs, comparativo)
     _hoja_info(wb, m, nube, fuentes, resumen)
     _limpiar_libro(wb)
     wb.save(salida)
@@ -1160,9 +1344,10 @@ def ejecutar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
         # Lo que se le preguntó a la revisora: oficina.py revision valida contra esto.
         nube.escribir_json(f"{pref}/consolidado/por_revisar.json", por_revisar),
         nube.escribir_bytes(f"{pref}/consolidado/hallazgos.jsonl",
-                            "".join(json.dumps(h, ensure_ascii=False) + "\n" for h in hs).encode("utf-8")),
+                            "".join(json.dumps(h, ensure_ascii=False) + "\n" for h in hs + orto).encode("utf-8")),
         nube.escribir_bytes(f"{pref}/consolidado/MASIVOS_DETALLE.csv", csv_io.getvalue().encode("utf-8-sig"),
                             "text/csv"),
+        nube.escribir_bytes(f"{pref}/consolidado/PTO46_GRUPOS.csv", _csv46(csv46), "text/csv"),
         nube.escribir_json(f"{pref}/consolidado/resumen.json", resumen),
         # La siguiente versión los vuelve a mandar a la IA aunque no cambien (oficina.py encolar).
         nube.escribir_json(f"{pref}/consolidado/pendientes_ia.json", pendientes),

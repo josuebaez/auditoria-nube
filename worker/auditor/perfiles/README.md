@@ -133,12 +133,27 @@ archivo trae otros encabezados, se agregan ahí (no hace falta tocar código).
 Sin la fuente, los puntos 42 a 45 no se evalúan y se anota en CONTROL DE
 FALSOS POSITIVOS.
 
+## Catálogo del 9-nov-2026 (perfil `general@2026-11-10`)
+
+- **Pto 46, templetes y esqueletos únicos:** `worker/auditor/moldes.py`, por código y sin modelo,
+  sobre todo el lote y entre proveedores. Grupos de 3 o menos → HALLAZGOS; de 4 o más → MASIVOS.
+  Pares y porcentajes en `PTO46_GRUPOS.csv`. Parámetros en `moldes:` del perfil.
+- **Pto 25:** ortografía (tildes) por código en la hoja ORTOGRAFÍA (`ortografia.activo`); gramática
+  (columna I) y redacción (J) por el modelo en formato corto (cita + corrección).
+- **Pto 18:** el logo debe respetar sus colores; el código marca el logo del proveedor en otro color y
+  el modelo recibe la miniatura del logo fuente para las variantes que el código no confirma.
+- **Alcance:** los REP (tipo «Pago» en la Gobernanza) y las facturas canceladas no se auditan ni se
+  mandan al modelo; su documento es el hallazgo 47 (retirarlo).
+- **Pto 24:** la retención de IVA se compara cuando la Gobernanza trae la columna «IVA Retenido».
+  Exento, no objeto y tasa 0 % no se distinguen mientras la Gobernanza no traiga el tipo de IVA.
+- Pto 40 retirado (lo de Producción va a 28, 35, 38 o 39); pto 14 tipo «D» sin entregable no es
+  hallazgo; un hallazgo va en un solo lugar (HALLAZGOS o MASIVOS); hojas RESUMEN y CIERRE DE
+  HALLAZGOS; los grupos de columnas sin hallazgos no salen.
+
 ## Pendientes del catálogo del 15-oct-2026
 
 - El catálogo y la skill no coinciden en dos cosas (resuelto según la skill, que
   dice prevalecer; confirmar): columnas H e I, y masivos dentro de la fila.
-- Tipo documental «D» del espejo: ¿no se espera entregable? (afecta pto 14).
-- «Sin fotografías» del espejo vs. pto 20.
 - Leyenda «imagen generada por modelo»: la regla está desactivada hasta saber si es
   hallazgo su presencia o su ausencia.
 - Equivalencias de los puntos 36 a 42 del Motor (`equivalencias_motor`): solo aplican con `usar_motor: true`.

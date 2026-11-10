@@ -290,6 +290,9 @@ def preparar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
                             gzip.compress(json.dumps(doc.dict(), ensure_ascii=False).encode("utf-8")),
                             "application/gzip")
         ficha = refs.ficha(nombre, info.get("proveedor", ""))
+        if fuera_de_alcance(ficha):  # REP o factura cancelada: no se audita (el hallazgo lo pone consolidar)
+            bitacora[nombre] = {"fuera_de_alcance": True}
+            continue
         for h in EX.aplicar_reglas(doc, reglas_perfil):
             reglas.append({**h, "archivo": nombre})
         # Geometría de la página y logo contra los logos fuente del cliente (puntos 11, 12, 17, 18, 27).
@@ -350,6 +353,12 @@ def preparar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
                    f"{', '.join(str(n) for n, _ in imagenes) or 'ninguna (no reportes puntos visuales)'}\n\n"
                    f"TEXTO DEL DOCUMENTO (sin encabezados ni pies repetidos):\n{texto}")
         contenido: List[Dict[str, Any]] = []
+        logo = GEO.miniatura(paq.datos / "assets", ficha.get("proveedor_id", "")) if 1 in enviadas else None
+        if logo:
+            contenido.append({"type": "text", "text": "LOGO FUENTE DEL PROVEEDOR (referencia para el pto 18: "
+                                                      "forma y colores que debe tener el de la portada):"})
+            contenido.append({"type": "image", "source": {"type": "base64", "media_type": "image/png",
+                                                          "data": base64.b64encode(logo).decode()}})
         for n, jpg in imagenes:
             contenido.append({"type": "text", "text": f"Imagen de la página {n} de {nombre}:"})
             contenido.append({"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
@@ -677,6 +686,10 @@ def validar(h: Dict[str, Any], doc: Optional[EX.Documento], paginas_imagen: List
     req = perfil.puntos[punto].get("requiere_fuente")
     if req and req not in (con_fuentes or []):
         return False, f"el punto {punto} requiere {req} y este folio no la tiene"
+    if punto == 25:
+        _completar_gramatica(h)
+    if _firma_sin_datos(h):
+        return False, "firmas sin nombre, cargo ni rúbrica: no son hallazgo (catálogo)"
     for campo, motivo in (("detectado", "qué se detectó"), ("contraste", "contra qué dato"),
                           ("porque", "por qué incumple")):
         if not str(h.get(campo) or "").strip():
@@ -707,7 +720,90 @@ def validar(h: Dict[str, Any], doc: Optional[EX.Documento], paginas_imagen: List
     if real is None:
         return False, "la cita no aparece en el documento"
     h["pagina"] = real if pagina != "documento" else "documento"
+    if isinstance(h["pagina"], int) and _dato_presente(h, doc):
+        return False, "el campo señalado sin valor sí tiene su dato en la página"
     return True, ""
+
+
+def fuera_de_alcance(ficha: Dict[str, Any]) -> bool:
+    """REP (complemento de pago) o factura cancelada: el catálogo no los audita."""
+    return bool(ficha.get("cancelado")) or str(ficha.get("tipo_comprobante") or "").upper() == "P"
+
+
+def _completar_gramatica(h: Dict[str, Any]) -> None:
+    """Pto 25 en formato corto: el modelo da cita y corrección; lo demás se arma aquí (ahorra salida)."""
+    cita, corr = str(h.get("cita") or "").strip(), str(h.get("correccion") or "").strip()
+    if not (cita and corr):
+        return
+    gram = str(h.get("tipo") or "").lower().startswith("gram")
+    pag = h.get("pagina")
+    for k, v in (("detectado", f"«{cita}» → «{corr}»."), ("contraste", "Texto del propio documento."),
+                 ("porque", "Error gramatical (pto 25)." if gram else "Redacción poco clara (pto 25)."),
+                 ("defecto", "error gramatical" if gram else "redacción poco clara"),
+                 ("accion", f"Cambiar «{cita}» por «{corr}» (pág. {pag}).")):
+        if not str(h.get(k) or "").strip():
+            h[k] = v
+
+
+RE_FIRMA = re.compile(r"\bENTREGA\b.*\b(CARGO|FECHA)\b", re.S)
+SOLO_FIRMA = {"lugar de recepcion", "cargo", "fecha", "firma", "nombre", "recibe de conformidad", "entrega",
+              "nombre y firma", "nombre cargo y firma"}
+
+
+def _firma_sin_datos(h: Dict[str, Any]) -> bool:
+    """El bloque de firmas con líneas para llenar a mano (ENTREGA / CARGO / FECHA / LUGAR DE
+    RECEPCIÓN): el catálogo dice que las firmas sin nombre, cargo ni rúbrica no son hallazgo."""
+    if int(h.get("punto") or 0) not in (36, 38, 41):
+        return False
+    cita = str(h.get("cita") or "")
+    return bool(RE_FIRMA.search(cita.upper())) or EX.clave_busqueda(cita) in SOLO_FIRMA
+
+
+ETIQUETAS_DATO = ["rfc del cliente", "proveedor", "rfc", "cliente", "folio", "periodo", "monto", "subtotal",
+                  "total", "concepto", "uuid", "importe", "fecha", "partidas"]
+FORMA_DATO = {"monto": r"\$\s?[\d,]+\.\d{2}", "total": r"\$\s?[\d,]+\.\d{2}", "subtotal": r"\$\s?[\d,]+\.\d{2}",
+              "importe": r"\$?\s?[\d,]+\.\d{2}", "rfc": r"^[A-ZÑ&]{3,4}\d{6}[A-Z0-9]{3}$",
+              "rfc del cliente": r"^[A-ZÑ&]{3,4}\d{6}[A-Z0-9]{3}$", "folio": r"^\d{1,6}$", "uuid": r"^[0-9A-Fa-f]{8}-",
+              "fecha": r"\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}/\d{4}|\d{1,2} de [a-z]+ de \d{4}", "partidas": r"^\d+$",
+              "periodo": r"(?i)(enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)"}
+RE_VACIO = re.compile(r"sin valor|vac[ií]|sin datos|ausente|no trae|sin (?:su )?dato", re.I)
+RE_NO_REVISABLE = re.compile(r"descripci|cantidad|nombre|firma|cargo|lugar|unidad|precio|sello|columna|rengl", re.I)
+
+
+def _dato_presente(h: Dict[str, Any], doc: Optional[EX.Documento]) -> bool:
+    """«Campo sin valor» que el código comprueba: cada etiqueta señalada está en la página con un
+    valor con la forma de ese dato al lado (en la tabla, a la derecha; en la portada, arriba). Solo
+    entonces se descarta; lo que el código no sabe revisar (descripción, cantidad, firmas) se queda."""
+    defecto = str(h.get("defecto") or "")
+    if doc is None or not RE_VACIO.search(defecto) or RE_NO_REVISABLE.search(defecto):
+        return False
+    pag = h["pagina"]
+    if not (1 <= pag <= len(doc.paginas)):
+        return False
+    lineas = [x.strip() for x in doc.paginas[pag - 1].texto.splitlines() if x.strip()]
+    clave = EX.clave_busqueda
+    etiquetas = {e.replace(" ", "") for e in ETIQUETAS_DATO} | {"entrega", "recibedeconformidad", "cargo",
+                                                                "lugarderecepcion", "nombre", "firma"}
+
+    def es_etiqueta(t: str) -> bool:
+        return clave(t).replace(" ", "") in etiquetas
+
+    def valor(e: str) -> Optional[str]:
+        for i, ln in enumerate(lineas):
+            if clave(ln).replace(" ", "") == e.replace(" ", ""):
+                j = i - 1 if re.fullmatch(r"(?:\S ){2,}\S", ln) else i + 1
+                if 0 <= j < len(lineas) and not es_etiqueta(lineas[j]) and len(lineas[j]) > 1:
+                    if e in FORMA_DATO and not re.search(FORMA_DATO[e], lineas[j].strip()):
+                        return ""
+                    return lineas[j]
+                return ""
+        return None
+
+    texto = defecto + " " + str(h.get("cita") or "")
+    es = [e for e in ETIQUETAS_DATO
+          if re.search(r"(?<![a-záéíóúñ])" + r"\s?".join(e.replace(" ", "")) + r"(?![a-záéíóúñ])", texto, re.I)]
+    es = [e for e in es if not any(e != o and e in o for o in es)]
+    return bool(es) and all(valor(e) for e in es)
 
 
 def recoger(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, Any]:
@@ -778,7 +874,8 @@ def recoger(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, Any
                 if ok:
                     propuestos.append(h)
                     validos[d["archivo"]].append({k: h.get(k) for k in ("punto", "pagina", "defecto", "cita",
-                                                                         "detectado", "contraste", "porque", "accion")})
+                                                                         "detectado", "contraste", "porque", "accion",
+                                                                         "tipo", "correccion") if k in h})
                 else:
                     invalidos[d["archivo"]].append({"punto": h.get("punto"), "candidato": h.get("detectado", ""),
                                                     "motivo": f"validación automática: {motivo}"})

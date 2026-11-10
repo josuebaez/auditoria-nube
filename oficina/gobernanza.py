@@ -35,6 +35,8 @@ COLUMNAS = {
     "unidad": ("unidad",),
     "subtotal": ("subtotal",),
     "iva": ("iva", "iva trasladado", "iva (trasladado)"),
+    "iva_retenido": ("iva retenido", "iva (retenido)"),
+    "isr_retenido": ("isr retenido", "isr (retenido)"),
     "total": ("total",),
     "estatus": ("estatus sat", "estatus"),
 }
@@ -118,11 +120,15 @@ def leer_gobernanza(ruta: Path) -> List[Dict[str, Any]]:
 
     out = []
     for r in filas:
-        if v(r, "tipo") == "Ingreso" and v(r, "uuid") and len(str(v(r, "uuid"))) > 30:
+        tipo = str(v(r, "tipo") or "").strip()
+        # Los REP (complementos de pago) no se auditan, pero se leen: si traen entregable, es hallazgo
+        # para retirarlo (catálogo, «Alcance»). Nómina y egresos no van.
+        rep = tipo.lower().startswith("pago")
+        if (tipo == "Ingreso" or rep) and v(r, "uuid") and len(str(v(r, "uuid"))) > 30:
             out.append({k: v(r, k) for k in COLUMNAS} | {"folio": _folio(v(r, "folio")),
                                                         "uuid": str(v(r, "uuid")).strip().upper(),
-                                                        "fecha": str(v(r, "fecha") or "")[:10]})
-    if not out:
+                                                        "fecha": str(v(r, "fecha") or "")[:10], "rep": rep})
+    if not any(not f["rep"] for f in out):
         raise GobernanzaInvalida(f"{ruta.name}: la hoja «{HOJA}» no trae facturas de Ingreso con UUID")
     return out
 
@@ -168,6 +174,8 @@ def ubicar(pdf: Path, facturas: List[Dict[str, Any]], raiz: Optional[Path] = Non
             and any(_prov_coincide(p, f["emisor"]) for p in info["proveedores"])]
     if len(cand) > 1:  # el código desempata (folios iguales de un mismo proveedor en series distintas)
         cand = [f for f in cand if _codigo_ok(info["codigo"], f["uuid"])] or cand
+    if len(cand) > 1:  # un REP con el mismo folio que una factura: el documento es de la factura
+        cand = [f for f in cand if not f.get("rep")] or cand
     if not cand:
         return None, info, f"no hay factura del folio {info['folio']} de ese proveedor en la Gobernanza"
     if len(cand) > 1:
@@ -224,10 +232,12 @@ def armar_datos(pdfs: Iterable[Path], facturas: List[Dict[str, Any]], datos: Pat
         uni[oid] = {"operacion_id": oid, "folio": folio, "serie": f["serie"], "uuid": f["uuid"],
                     "concepto": desc, "partidas": [{"descripcion": desc, "cantidad": cantidad, "unidad": unidad}],
                     "subtotal": _num(f["subtotal"]), "iva": _num(f["iva"]), "total": _num(f["total"]),
-                    "tasa_iva": "0.16", "tipo_comprobante": "I", "fecha": f["fecha"],
+                    "tasa_iva": "0.16", "fecha": f["fecha"],
                     "proveedor": f["emisor"], "emisor_nombre": f["emisor"], "proveedor_id": pid,
                     "cliente": f["receptor"], "receptor_nombre": f["receptor"], "cliente_rfc": f["receptor_rfc"],
                     "receptor_rfc": f["receptor_rfc"],
+                    "iva_retenido": _num(f.get("iva_retenido")), "isr_retenido": _num(f.get("isr_retenido")),
+                    "tipo_comprobante": "P" if f.get("rep") else "I",
                     "cancelado": str(f.get("estatus") or "").lower().startswith("cancel")}
     t = datos / "meses" / periodo / "trabajo"
     t.mkdir(parents=True, exist_ok=True)

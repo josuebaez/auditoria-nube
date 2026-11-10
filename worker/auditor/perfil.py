@@ -113,7 +113,8 @@ class Perfil:
 
     @property
     def grupos(self) -> Dict[str, str]:
-        return dict(self.datos.get("grupos", {}))
+        """Grupos de columnas de HALLAZGOS por letra, en orden (un perfil hijo puede agregar uno)."""
+        return dict(sorted((self.datos.get("grupos") or {}).items()))
 
     @property
     def puntos_modelo(self) -> List[int]:

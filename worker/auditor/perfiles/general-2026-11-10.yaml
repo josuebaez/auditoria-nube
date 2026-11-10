@@ -1,0 +1,100 @@
+# Perfil «general» con el Catálogo de Auditoría General del 9-nov-2026 (bloques 1 a 6) y la skill
+# «auditorias-general» (sección LEE PRIMERO, ajustes vigentes al 9-nov-2026, que prevalece).
+#
+# Qué cambia respecto al 6-nov:
+#   · Pto 46 NUEVO (Bloque 6): templetes y esqueletos únicos, 100 % por código (moldes.py).
+#   · Pto 25: ortografía (tildes) por código en su hoja ORTOGRAFÍA; gramática (columna I) y
+#     redacción (columna J) las revisa el modelo en formato corto (cita + corrección).
+#   · Pto 38: la prosa genérica sin datos verificables y las bitácoras con «Personal del proveedor»
+#     sin actividades por día SÍ son hallazgo.
+#   · Pto 40: ya no se registra (es de Producción); lo imposible va en 28, 35, 38 o 39.
+#   · Pto 18: el logo debe respetar sus colores (decisión del 10-nov-2026): el código marca el logo
+#     del proveedor en otro color; el modelo recibe la miniatura del logo fuente para las variantes.
+#   · Alcance: los REP y las facturas canceladas no se auditan; su documento es hallazgo para
+#     retirarlo (pto 47 de este perfil: el catálogo no le da número).
+#   · Pto 14: un folio tipo documental «D» (espejo) sin ENTREGABLE no es hallazgo.
+#   · Masivos: un hallazgo va en un solo lugar (HALLAZGOS o MASIVOS).
+#   · Excel: RESUMEN, ORTOGRAFÍA y CIERRE DE HALLAZGOS; los grupos de columnas sin hallazgos no salen.
+id: general
+version: "2026-11-10"
+extiende: general@2026-11-06
+descripcion: "Catálogo de Auditoría General (bloques 1 a 6, 9-nov-2026) · moldes únicos, ortografía y gramática"
+
+formato:
+  masivos_en_fila: false
+
+grupos:
+  E: VISUALES
+  F: CRUCE DE INFORMACIÓN
+  G: ARITMÉTICA
+  I: GRAMÁTICA
+  J: REDACCIÓN
+  K: OTROS
+
+puntos:
+  18: {desc: "Visible, completo, nítido, de la empresa que emite y con los colores del logo fuente: un logo en
+              otro color (p. ej. en blanco) o una imagen distinta es hallazgo, una sola vez por archivo.
+              Compáralo con la imagen «LOGO FUENTE DEL PROVEEDOR» cuando venga. El código ya marca el logo
+              de otro proveedor y el mismo logo en otro color: no los repitas."}
+  20: {desc: "(a) no repetidas indebidamente; (b) relacionadas con el concepto y el texto; (c) que muestren el
+              bien o servicio facturado y no otra actividad. Cuidado con imágenes generadas por IA genéricas.
+              Si el documento no tiene fotografías, no es hallazgo."}
+  25: {nombre: "Gramática y redacción",
+       desc: "Errores gramaticales (\"tipo\": \"gramatica\") y de redacción o claridad que afecten la calidad
+              (\"tipo\": \"redaccion\"). Formato corto: basta archivo, punto, pagina, tipo, cita y
+              \"correccion\" (la frase corregida). NO reportes ortografía ni acentos (los revisa el código)
+              ni la concordancia de género."}
+  28: {desc: "(a) basta la fecha de la portada si es la correcta conforme a la Gobernanza/XML, pero toda fecha
+              que el documento traiga o pida (campo «Fecha», bitácora, acta, entrega) debe ser correcta y
+              coherente con el CFDI; (b) sin expresiones de tiempo relativas o ambiguas ni periodos forzados
+              que contradigan el CFDI. El código ya marca los años posteriores al CFDI y los periodos de otro
+              año: no los repitas."}
+  35: {desc: "Consistencia interna del documento y contra el CFDI: fechas, cantidades u horas que se
+              contradicen o son imposibles, resultados inverosímiles. El código ya compara RFC, montos y UUID
+              contra la Gobernanza y marca fechas inexistentes, días de la semana equivocados y más de 24
+              horas al día: no los repitas."}
+  36: {desc: "Sin secciones vacías, apartados anunciados y no desarrollados ni datos indispensables ausentes.
+              Las firmas sin nombre, cargo ni rúbrica no son hallazgo."}
+  37: {desc: "Refleja diferencias reales de la operación (sucursales, puestos, alcances, volúmenes). La falta de
+              personalización es hallazgo: uno solo por documento, con la cita más representativa."}
+  38: {desc: "Datos concretos (y técnicos en servicios técnicos) que demuestran el trabajo. SÍ es hallazgo la
+              prosa genérica sin datos verificables (sin responsables, transportista, placas, horas ni
+              lugares) y las bitácoras cuyo único responsable es «Personal del proveedor» sin actividades por
+              día. Uno solo por documento, con la cita más representativa."}
+  40: {retirado: true}
+  46: {nombre: "Templetes y esqueletos únicos", col: K, bloque: 6}
+  47: {nombre: "Documento fuera de alcance (REP o factura cancelada)", col: F, bloque: 0}
+
+# Lo que ya NO se marca (skill, sección 1, ajustes 9-nov-2026). Reemplaza a la lista anterior.
+exclusiones:
+  - "Concordancia de género (masculino/femenino)."
+  - "Ortografía y acentos: los revisa el código (hoja ORTOGRAFÍA)."
+  - "Firmas sin nombre, cargo ni rúbrica, aunque diga «bajo protesta de decir verdad»; tampoco la página que solo trae el bloque de firmas."
+  - "Temporalidad (pto 28): si la fecha de la portada es la correcta conforme a la Gobernanza/XML, basta; no se exige dentro del texto. Pero toda fecha que el documento sí traiga o pida debe ser correcta, y las expresiones relativas SÍ se marcan."
+  - "Instrucciones internas impresas (pto 25): frases de generación filtradas al texto."
+  - "Servicios narrados como mercancía (ptos 26 y 35)."
+  - "Avería o ajuste reportado y luego resuelto (pto 31): son momentos distintos."
+  - "Imágenes (pto 20): solo la contradicción evidente con el concepto; ante concepto opaco o duda, no se marca. Documento sin fotografías: no es hallazgo."
+  - "Folio tipo documental «D» (espejo) sin ENTREGABLE: no es hallazgo."
+  - "Lo que sí puede repetirse entre documentos: logo, membrete, encabezado y pie, datos legales del proveedor, bloque de firmas y encabezados del desglose (el pto 46 lo mide el código)."
+  - "Con espejo: cuerpo más amplio que el concepto real si es congruente con el espejo; redacción distinta al texto espejo; diferencias de cifras espejo vs normal (manda la normal); no mencionar los supuestos por validar (lo prohibido es afirmarlos)."
+  - "Regla de oro: ante la duda, no hay hallazgo."
+
+agregar:
+  instrucciones: |
+    La validación lógica (pto 40) ya no se registra: si algo no tiene sentido (fechas, cantidades u
+    horas imposibles, resultados inverosímiles), regístralo en el punto que corresponda (28, 35, 38 o 39).
+    Pto 25 en formato corto: {"archivo": "...", "punto": 25, "pagina": 3, "tipo": "gramatica",
+    "cita": "...", "correccion": "..."}; no hacen falta los demás campos.
+
+# Pto 46 (moldes.py): el método del skill (umbral 85 %, 8 palabras por tramo, rejilla 16 × 22).
+moldes:
+  umbral: 0.85
+  min_palabras: 100
+  min_titulos: 4
+  max_paginas: 6
+  banda_encabezado_pie: 0.12
+  max_documentos_todos_contra_todos: 1500
+
+ortografia:
+  activo: true
