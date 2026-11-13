@@ -822,7 +822,9 @@ def _hoja_folios(wb, refs: Referencias, m: Dict[str, Any], conteo: Dict[str, int
     return fila - 1
 
 
-def _modelos(nube: Nube) -> str:
+def _modelos(nube: Nube, usados: Optional[List[str]] = None) -> str:
+    if usados:
+        return ", ".join(usados)
     esc = P().get("escalamiento") or {}
     if not esc.get("activo"):
         return (P().get("modelo_unico") or {}).get("modelo") or nube.cfg.modelo_id
@@ -836,7 +838,7 @@ def _hoja_info(wb, m: Dict[str, Any], nube: Nube, fuentes: Dict[str, Any], resum
         ("Cliente", nube.cfg.cliente_nombre), ("Lote / versión", f"{m['lote']} / {m['version']}"),
         ("Versión previa", m.get("version_previa") or "—"),
         ("Intento de la segunda revisión", resumen.get("intento_capa2") or "—"), ("Motor (huella)", m.get("motor_huella", "")),
-        ("Modelo", _modelos(nube)), ("Generado (UTC)", dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M")),
+        ("Modelo", _modelos(nube, resumen.get("modelos"))),("Generado (UTC)", dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M")),
         ("Archivos / folios", f"{resumen['archivos']} / {resumen['folios']}"),
         ("Hallazgos / masivos", f"{resumen['hallazgos']} / {resumen['masivos']}"),
     ]
@@ -1332,6 +1334,8 @@ def ejecutar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
         "por_punto": dict(collections.Counter(str(h["punto"]) for h in hs)),
         "perfil": P().ref, "perfil_puntos": sorted(P().puntos),
         "fuentes": {n: f.archivos for n, f in fuentes.items() if f.hay_datos},
+        # el que de verdad respondió (Bedrock o la API), no el configurado
+        "modelos": sorted({str(h["modelo"]) for h in [*hs, *descartados] if isinstance(h, dict) and h.get("modelo")}),
     }
     _hoja_resumen(wb, resumen, hs, comparativo)
     _hoja_info(wb, m, nube, fuentes, resumen)

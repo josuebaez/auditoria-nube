@@ -321,6 +321,7 @@ def preparar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
                 contexto_fuentes += f"\n\nSIN GOBERNANZA ESPEJO para este folio ({fnombre}): no evalúes sus puntos."
 
         visuales = EX.paginas_visuales(doc, int(cfg_r["min_dibujos_para_diagrama"]))
+        visuales = EX.priorizar_visuales(ruta, visuales, int(cfg_r["min_dibujos_para_diagrama"]))
         imagenes: List[Tuple[int, bytes]] = []
         if visuales:
             renders = EX.render(ruta, visuales[: int(cfg_r["max_paginas_por_pdf"]) * 2],
@@ -705,6 +706,9 @@ def validar(h: Dict[str, Any], doc: Optional[EX.Documento], paginas_imagen: List
         if isinstance(pagina, int) and pagina not in paginas_imagen:
             return False, f"punto visual en pág. {pagina}, que no se revisó como imagen"
         h["pagina"] = pagina
+        # p. ej. pto 17 «portada sin cliente ni folio»: el mismo control de campos vacíos que el pto 36
+        if isinstance(pagina, int) and _dato_presente(h, doc):
+            return False, "el campo señalado sin valor sí tiene su dato en la página"
         return True, ""
     cita = str(h.get("cita") or "").strip()
     if not cita:

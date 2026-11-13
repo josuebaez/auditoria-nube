@@ -1,0 +1,35 @@
+# Perfil «general» 13-nov-2026 (b): segunda vuelta de la calibración contra otro auditor. Hereda del
+# 13-nov y solo declara lo que cambia. Los criterios de 28 y 41 están PENDIENTES DE CONFIRMAR con la
+# revisora (se ampliaron para que dos auditores distintos marquen lo mismo).
+#
+# Qué cambia respecto al 13-nov:
+#   · Pto 25: un error gramatical evidente (palabra omitida, verbo mal conjugado, preposición que no
+#     corresponde) se marca aunque esté cerca de un salto de página; «ante la duda» no lo excusa.
+#   · Pto 28: «cierre del año», «fin de año» o «tramo final del año» en un documento de otro mes es
+#     periodo forzado.
+#   · Pto 41: también las frases circulares de plantilla que rellenan con el propio nombre del
+#     concepto («El servicio amparado es…», «Su finalidad es…») o que solo remiten al comprobante.
+id: general
+version: "2026-11-13b"
+extiende: general@2026-11-13
+descripcion: "Catálogo de Auditoría General (bloques 1 a 6, 9-nov-2026) · calibración 13-nov (b): 25, 28 y 41"
+
+puntos:
+  25: {desc: "Errores gramaticales (\"tipo\": \"gramatica\") y de redacción o claridad que afecten la calidad
+              (\"tipo\": \"redaccion\"). Formato corto: basta archivo, punto, pagina, tipo, cita y
+              \"correccion\" (la frase corregida). Lee todas las páginas frase por frase: una palabra
+              omitida, un verbo mal conjugado o una preposición que no corresponde es hallazgo aunque
+              esté cerca de un salto de página; la regla «ante la duda» no aplica a errores evidentes.
+              NO reportes ortografía ni acentos (los revisa el código) ni la concordancia de género."}
+  28: {desc: "(a) basta la fecha de la portada si es la correcta conforme a la Gobernanza/XML, pero toda fecha
+              que el documento traiga o pida (campo «Fecha», bitácora, acta, entrega) debe ser correcta y
+              coherente con el CFDI; (b) sin expresiones de tiempo relativas o ambiguas ni periodos forzados
+              que contradigan el CFDI: p. ej. «cierre del año», «fin de año» o «tramo final del año» en un
+              documento de un mes que no es diciembre es periodo forzado y SÍ es hallazgo. El código ya
+              marca los años posteriores al CFDI y los periodos de otro año: no los repitas."}
+  41: {desc: "Placeholders o frases guía de plantilla sin reemplazar, incluidos los que viven en viñetas o
+              recuadros (revisar también en páginas como imagen). También es relleno de plantilla la frase
+              circular que solo repite el nombre del concepto («El servicio amparado es el <concepto>»,
+              «Su finalidad es el <concepto>») o que solo remite al comprobante sin describir el servicio
+              («corresponde al concepto consignado en el comprobante fiscal»). El código ya marca los
+              patrones fijos y las etiquetas sin valor: no los repitas."}

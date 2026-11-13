@@ -238,6 +238,8 @@ class Recolector:
             if cliente.startswith("_"):  # p. ej. _sin_alta
                 continue
             for lote, st in ls.items():
+                if st.get("archivado"):  # ya entregado; el vigía lo sigue llevando pero no ocupa tarjeta
+                    continue
                 c = st.get("conteo") or {}
                 lotes.append({"cliente": cliente, "lote": lote, "version": st.get("version") or "—",
                               "fase": st.get("fase") or "—", "listos": c.get("listos"), "nuevos": c.get("nuevos"),

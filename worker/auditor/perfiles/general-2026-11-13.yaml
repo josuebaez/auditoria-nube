@@ -1,0 +1,35 @@
+# Perfil «general» del 13-nov-2026: corrige tres fallas que dejó ver la comparación contra otro auditor
+# (lote de 4 folios, oct-2026). Hereda todo del 10-nov y solo declara lo que cambia.
+#
+# Qué cambia respecto al 10-nov:
+#   · Ptos 37 y 38: «uno solo por documento» es por punto. El modelo descartaba la falta de
+#     personalización (37) como duplicado de la prosa genérica (38); son defectos distintos.
+#   · Instrucciones: «depende solo del entregable» sirve para descartar afirmaciones que no se pueden
+#     contrastar, nunca la falta de datos que pide el pto 38.
+#   · Revisión visual: hasta 6 páginas con figuras por PDF (antes 3); un diagrama cortado en la pág. 7
+#     no llegaba al modelo.
+id: general
+version: "2026-11-13"
+extiende: general@2026-11-10
+descripcion: "Catálogo de Auditoría General (bloques 1 a 6, 9-nov-2026) · 37 y 38 independientes, 6 páginas visuales"
+
+puntos:
+  37: {desc: "Refleja diferencias reales de la operación (sucursales, puestos, alcances, volúmenes). La falta de
+              personalización es hallazgo: uno solo de este punto por documento, con la cita más
+              representativa. Es independiente del pto 38: si el documento además es prosa genérica sin
+              evidencia, se registran los dos; no descartes el 37 por haber marcado el 38."}
+  38: {desc: "Datos concretos (y técnicos en servicios técnicos) que demuestran el trabajo. SÍ es hallazgo la
+              prosa genérica sin datos verificables (sin responsables, transportista, placas, horas ni
+              lugares) y las bitácoras cuyo único responsable es «Personal del proveedor» sin actividades por
+              día. Uno solo de este punto por documento, con la cita más representativa. Es independiente
+              del pto 37 (personalización): se registran los dos cuando aplican."}
+
+render:
+  max_paginas_por_pdf: 6
+
+agregar:
+  instrucciones: |
+    «Depende solo del entregable» sirve únicamente para descartar una AFIRMACIÓN del documento que no se
+    puede contrastar con documentos preexistentes. Nunca la uses para descartar la FALTA de datos
+    concretos (pto 38): un documento sin responsables, fechas, cantidades ni resultados es hallazgo
+    aunque no haya documentos preexistentes.

@@ -110,6 +110,26 @@ def paginas_visuales(doc: Documento, min_dibujos: int) -> List[int]:
     return [p.numero for p in doc.paginas if p.imagenes > 0 or p.dibujos >= min_dibujos]
 
 
+def priorizar_visuales(ruta: Path, visuales: List[int], min_dibujos: int) -> List[int]:
+    """Ordena las páginas visuales para el tope de render: portada, después las que traen una figura
+    propia (imagen colocada de al menos 15 % del alto, o dibujos en el cuerpo) y al final las que
+    solo repiten logo y franjas del encabezado. Sin esto, un PDF con membrete en todas las hojas
+    manda las primeras páginas y un diagrama de la pág. 7 nunca llega al modelo."""
+    con_figura: Set[int] = set()
+    try:
+        with fitz.open(str(ruta)) as doc:
+            for n in visuales:
+                pg = doc[n - 1]
+                alto = pg.rect.height
+                grande = any((i["bbox"][3] - i["bbox"][1]) >= alto * 0.15 for i in pg.get_image_info())
+                cuerpo = [d for d in pg.get_drawings() if d["rect"].y0 > alto * 0.12 and d["rect"].y1 < alto * 0.88]
+                if grande or len(cuerpo) >= min_dibujos:
+                    con_figura.add(n)
+    except Exception:  # noqa: BLE001  sin poder medir, se queda el orden natural
+        return visuales
+    return sorted(visuales, key=lambda n: (n != 1, n not in con_figura, n))
+
+
 def render(ruta: Path, paginas: List[int], dpi: int, calidad: int) -> Dict[int, bytes]:
     out: Dict[int, bytes] = {}
     with fitz.open(str(ruta)) as doc:
@@ -168,6 +188,28 @@ def verificar_cita(cita: str, pagina: Any, por_pagina: Dict[int, str]) -> Option
         for n, t in por_pagina.items():
             if corto in t and cifras <= set(re.findall(r"\d+", t)):
                 return n
+        # Cita partida por un salto de página: el principio cierra una página y el resto abre la
+        # siguiente (con encabezado y pie en medio). Cada tramo debe tener al menos 3 palabras.
+        for n in sorted(por_pagina):
+            sig = por_pagina.get(n + 1, "")
+            if not sig:
+                continue
+            for corte in range(3, len(palabras) - 2):
+                if " ".join(palabras[:corte]) in por_pagina[n] and " ".join(palabras[corte:]) in sig \
+                        and cifras <= set(re.findall(r"\d+", por_pagina[n] + " " + sig)):
+                    return n
+        # Cita casi literal: el modelo cambió una palabra suelta («Un equipo» por «El equipo»). Se
+        # acepta hasta una palabra distinta por cada 10, nunca en una cifra.
+        tolera = max(1, len(palabras) // 10)
+        orden = ([pagina] if isinstance(pagina, int) and pagina in por_pagina else []) + sorted(por_pagina)
+        for n in orden:
+            ps = por_pagina[n].split()
+            for i in range(len(ps) - len(palabras) + 1):
+                if ps[i] != palabras[0] and ps[i + 1] != palabras[1]:
+                    continue
+                difs = [(a, b) for a, b in zip(palabras, ps[i:i + len(palabras)]) if a != b]
+                if len(difs) <= tolera and not any(re.search(r"\d", a + b) for a, b in difs):
+                    return n
     return None
 
 
