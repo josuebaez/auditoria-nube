@@ -1,0 +1,72 @@
+# Perfil «general» 17e: el 17d con el pto 30 y el 40 al criterio de la auditora. Hereda del 17d.
+#
+# Qué cambia respecto al 17d:
+#   · Pto 30: los rótulos «Documento de soporte fiscal» / «Soporte documental» y las menciones a «el
+#     expediente» ya no son hallazgo (la auditora no marcó las portadas de MOREIRAS, que todas lo
+#     dicen). Siguen: llamarse «entregable»/«complemento» y mencionar documentos que no están en el folio.
+#   · Pto 40: tampoco la conformidad que dice haber verificado que el trabajo se hizo, ni la
+#     satisfacción con los resultados (dos dudosos de la prueba del 17d).
+#   · Pto 25 igual al del 17-nov.
+id: general
+version: "2026-11-17e"
+extiende: general@2026-11-17d
+descripcion: "Catálogo de Auditoría General (bloques 1 a 6, 9-nov-2026) · a la par con la auditora (17e): 25 del 17-nov, 30 y 40 con su criterio"
+
+lectura_fina:
+  guia: |
+    QUÉ BUSCAR EN EL PTO 25 (cada caso es un hallazgo; "tipo": "gramatica" o "redaccion"):
+    - Palabra que no encaja en la frase aunque esté bien escrita: un sustantivo que no tiene sentido
+      ahí («la relación con el cliente requiere inventario» por «constancia», «evitar sobrantes de
+      liquidez» por «faltantes»), sobre todo si la frase solo se entiende cambiándolo por otro; suele
+      repetirse la misma palabra fuera de lugar en varias páginas del mismo proveedor: cuando encuentres
+      una, busca esa palabra en TODO el documento y reporta cada página donde tenga el mismo mal uso.
+    - Parónimos confundidos: prever/prevenir, actitud/aptitud, infringir/infligir, adolecer/carecer,
+      absolver/absorber, perjuicio/prejuicio, desapercibido/inadvertido, especia/especie.
+    - Verbo mal conjugado o equivocado («permitio» por «permitió», «proveyendo» por «previniendo»,
+      «preveer» por «prever»).
+    - Concordancia: con «se» impersonal y complemento con «a» el verbo va en singular («se ha
+      contactado a los proveedores», no «se han contactado a los proveedores»); sujeto y verbo que no
+      concuerdan en número.
+    - Preposición que no corresponde («dar certeza del proceso» por «al proceso»).
+    - Palabra que falta o sobra («Los especialistas de la analizan», «para que se lo pueda»).
+    - Redundancia o repetición torpe («incluye la inclusión», «permite permitir»).
+    - Referencia sin antecedente: «ese control», «dicho proceso» cuando el texto nunca lo mencionó.
+    - Término técnico, contable o fiscal mal usado («pasivo» por «activo», «inventario» para
+      maquinaria propia, «deducible» por «acreditable»).
+    - Frase mal armada que no se entiende al leerla completa.
+    Si al leer una frase tú mismo cambiarías una palabra para que quede correcta, es hallazgo: no la
+    descartes porque «se entiende el sentido» ni «ante la duda».
+    La "correccion" es la frase corregida con el cambio mínimo.
+    PTO 30: dos casos, cada uno es hallazgo.
+    (a) El documento se llama a sí mismo «entregable» o «complemento» (en portada, títulos,
+      encabezados, pies o texto). Los rótulos «Documento de soporte fiscal», «Soporte documental de
+      1 partida» o la palabra «expediente» NO son hallazgo.
+    (b) Menciona otro documento que no existe: compara toda mención de documentación soporte,
+      estudios, dictámenes, informes, anexos, reportes, inventarios o evidencias con la lista de
+      ARCHIVOS QUE INTEGRAN EL FOLIO; si el texto dice que existe o que se revisó y no está ahí, es
+      hallazgo, aunque la mención sea genérica («el estudio anexo confirma…»).
+    NO es pto 30: una casilla, campo, sección o tabla del propio documento; el CFDI, el contrato o la
+    orden de compra cuando solo se citan como referencia de la operación; las menciones a «el
+    expediente» o a lo que en él se asienta.
+    PTO 40: solo cuando el documento dice que la conformidad o aceptación se da por entender, conocer
+    o comprender el concepto o el alcance del servicio, y no por haber revisado el trabajo. NO es
+    hallazgo que la conformidad se base en revisar documentos, en cotejar contra el CFDI, el contrato
+    o la orden, ni que no detalle qué se revisó. Tampoco lo es la conformidad
+    que dice haber verificado que el trabajo se llevó a cabo ni la satisfacción con los resultados.
+    PTO 41: cada frase circular o de plantilla, aunque haya varias en el documento.
+
+puntos:
+  30: {desc: "El documento no se llama a sí mismo «entregable» o «complemento» ni menciona documentos que no
+              existen: toda documentación, estudio, dictamen, informe, anexo o evidencia que el texto da
+              por existente o revisada y no está entre los archivos del folio es hallazgo, aunque la
+              mención sea genérica. En texto, dentro de imágenes o diagramas (páginas como imagen) y en
+              encabezados, pies o marcas de agua. NO son hallazgo los rótulos «Documento de soporte
+              fiscal» o «Soporte documental», las menciones a «el expediente» ni una casilla o sección
+              del propio documento."}
+  40: {desc: "PENDIENTE revisora. Solo la conformidad o aceptación sustentada en entender o conocer el
+              concepto y no en haber revisado el trabajo («la aceptación se da al comprender el alcance del
+              servicio», «se tiene por conforme en atención al entendimiento del concepto»). Que la
+              conformidad se base en revisión documental, en cotejar contra el CFDI o el contrato, o que no
+              detalle qué se revisó, NO es hallazgo; tampoco
+              verificar que el trabajo se llevó a cabo ni la satisfacción con los resultados. Fechas, cantidades u horas imposibles siguen en 28
+              o 35."}
