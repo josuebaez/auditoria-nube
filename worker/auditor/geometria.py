@@ -3,6 +3,7 @@
   11  texto fuera de la hoja o pegado al borde (cortado);
   12  imagen que se sale de la hoja;
   17  textos encimados en la portada (27 en las demás páginas);
+  25  palabras pegadas: término en negritas sin espacio después, o «Término:Texto»;
   18  logo de la portada que es el de OTRO proveedor del cliente, o el del proveedor en otro color
       (contra los logos fuente: el catálogo del 9-nov pide respetar sus colores).
 
@@ -11,6 +12,7 @@ imágenes de fondo. Ante la duda no hay hallazgo: lo estético lo sigue viendo e
 """
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -45,6 +47,32 @@ def _renglones(pg) -> List[tuple]:
             if len(texto) >= 3 and tuple(round(x, 2) for x in ln["dir"]) == (1.0, 0.0):  # solo texto horizontal
                 out.append((fitz.Rect(ln["bbox"]), texto))
     return out
+
+
+RE_DOS_PUNTOS = re.compile(r"\b([A-Za-zÁÉÍÓÚÜÑáéíóúüñ]{3,}):([A-ZÁÉÍÓÚÑ][a-záéíóúüñ]+)")
+
+
+def _pegadas(n: int, pg) -> List[Dict[str, Any]]:
+    """Pto 25: término en negritas pegado a la palabra que sigue («ventaconstituye») y dos puntos sin
+    espacio antes de mayúscula («Rentabilidad:La»). Cada palabra suelta está bien escrita, así que el
+    revisor de ortografía no lo ve; solo se nota en el formato de la página."""
+    pares: List[str] = []
+    for b in pg.get_text("dict")["blocks"]:
+        for ln in b.get("lines", []):
+            sp = [s for s in ln["spans"] if s["text"]]
+            for a, c in zip(sp, sp[1:]):
+                if (a["flags"] & 16 and not c["flags"] & 16 and a["text"][-1].isalpha()
+                        and c["text"][0].isalpha() and c["text"][0].islower()):
+                    pares.append(a["text"].split()[-1] + c["text"].split()[0])
+            pares += [f"{m.group(1)}:{m.group(2)}" for m in RE_DOS_PUNTOS.finditer("".join(s["text"] for s in sp))]
+    pares = list(dict.fromkeys(pares))
+    if not pares:
+        return []
+    lista = ", ".join(f"«{p}»" for p in pares)
+    return [{**_h(25, n, "palabras pegadas", pares[0],
+                  f"Falta el espacio después del término en negritas o de los dos puntos: {lista}.",
+                  "Formato del texto en la página.", "Las palabras pegadas se leen como un error de edición.",
+                  f"Poner el espacio que falta en pág. {n}: {lista}."), "tipo": "gramatica"}]
 
 
 def _texto_fuera(n: int, pg, renglones) -> List[Dict[str, Any]]:
@@ -274,6 +302,7 @@ def revisar(ruta: Path, nombre: str, marcas: Optional[Dict[str, List[Tuple[float
             out += _texto_fuera(n, pg, renglones)
             out += _imagen_fuera(n, pg)
             out += _encimados(n, renglones)
+            out += _pegadas(n, pg)
             if n == 1 and marcas:
                 out += _logo(pg, proveedor, marcas)
     return [{**h, "archivo": nombre} for h in out]

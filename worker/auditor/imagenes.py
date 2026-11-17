@@ -100,8 +100,27 @@ def inventario(ruta: Path, cfg: Dict[str, Any]) -> List[Dict[str, Any]]:
                 digest = info.get("digest")
                 out.append({"pagina": i, "bbox": [round(x, 1) for x in r],
                             "md5": digest.hex() if isinstance(digest, (bytes, bytearray)) else None,
-                            "dhash": _dhash(pg, r), "firma": any(p in cerca for p in palabras)})
+                            "dhash": _dhash(pg, r), "plana": _plana(pg, r),
+                            "firma": any(p in cerca for p in palabras)})
     return out
+
+
+def _plana(pg, rect) -> bool:
+    """Diagrama, esquema o captura: pocos colores lisos. Con 64×64 muestras y 8 niveles por canal,
+    los diagramas del lote de oct-2026 dan 10-17 colores y 95 % en los 6 principales; una fotografía,
+    más de 100 colores y cerca de la mitad."""
+    try:
+        pix = pg.get_pixmap(matrix=fitz.Matrix(64 / rect.width, 64 / rect.height), clip=rect,
+                            colorspace=fitz.csRGB, alpha=False)
+    except Exception:  # noqa: BLE001
+        return False
+    s, cuenta = pix.samples, collections.Counter()
+    for y in range(pix.height):
+        for x in range(pix.width):
+            i = y * pix.stride + x * 3
+            cuenta[(s[i] // 32, s[i + 1] // 32, s[i + 2] // 32)] += 1
+    total = sum(cuenta.values()) or 1
+    return len(cuenta) <= 40 and sum(n for _, n in cuenta.most_common(6)) / total >= 0.9
 
 
 # ------------------------------------------------------------------ comparar
@@ -109,11 +128,18 @@ def _distancia(a: Optional[int], b: Optional[int]) -> int:
     return 64 if a is None or b is None else bin(a ^ b).count("1")
 
 
-def _iguales(x: Dict[str, Any], y: Dict[str, Any], umbral: int) -> bool:
-    return bool(x["md5"] and x["md5"] == y["md5"]) or _distancia(x["dhash"], y["dhash"]) <= umbral
+def _iguales(x: Dict[str, Any], y: Dict[str, Any], umbral: int, planas_solo_identicas: bool = False) -> bool:
+    if x["md5"] and x["md5"] == y["md5"]:
+        return True
+    # Dos diagramas de la misma plantilla (mismas cajas, otro texto) tienen huellas casi iguales; un
+    # diagrama no es fotografía (pto 20), así que entre imágenes planas solo cuenta la copia exacta.
+    if planas_solo_identicas and x.get("plana") and y.get("plana"):
+        return False
+    return _distancia(x["dhash"], y["dhash"]) <= umbral
 
 
-def _grupos(items: List[Tuple[str, Dict[str, Any]]], umbral: int) -> List[List[int]]:
+def _grupos(items: List[Tuple[str, Dict[str, Any]]], umbral: int,
+            planas_solo_identicas: bool = False) -> List[List[int]]:
     """Agrupa las imágenes iguales o parecidas. Para no comparar todas contra todas (50,000 PDF),
     la huella se parte en 4 trozos de 16 bits y solo se comparan las que comparten alguno: dos
     huellas a distancia <= 3 (la misma foto reescalada o recomprimida) siempre comparten uno."""
@@ -137,7 +163,7 @@ def _grupos(items: List[Tuple[str, Dict[str, Any]]], umbral: int) -> List[List[i
             continue
         for a_pos, a in enumerate(idx):
             for b in idx[a_pos + 1:]:
-                if raiz(a) != raiz(b) and _iguales(items[a][1], items[b][1], umbral):
+                if raiz(a) != raiz(b) and _iguales(items[a][1], items[b][1], umbral, planas_solo_identicas):
                     padre[raiz(a)] = raiz(b)
     por_raiz: Dict[int, List[int]] = collections.defaultdict(list)
     for i in range(len(items)):
@@ -167,7 +193,7 @@ def comparar(inv: Dict[str, List[Dict[str, Any]]], cfg: Dict[str, Any]) -> List[
             casos.append({"tipo": tipo, "id": _id(tipo, archivo, it), "archivo": archivo,
                           "pagina": it["pagina"], "bbox": it["bbox"], "coincide": otros[:3]})
 
-    for g in _grupos(fotos, umbral):
+    for g in _grupos(fotos, umbral, planas_solo_identicas=True):
         _agregar("imagen_repetida", fotos, sorted(g))
     for firmas in firmas_por_doc.values():
         for g in _grupos(firmas, umbral):

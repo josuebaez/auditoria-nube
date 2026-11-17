@@ -1260,11 +1260,17 @@ def ejecutar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
 
     # 4. Masivos: proveedor + punto + defecto en >= umbral archivos. Los clones del pto 46 se agrupan
     # por su grupo (puede abarcar varios proveedores: se escriben sus nombres, nunca «varios»).
+    # Los puntos de frase (gramática, redacción y los de la lectura fina) solo son masivos si se repite
+    # la MISMA frase: «error gramatical» en cuatro archivos son cuatro errores distintos, y como masivo
+    # solo se veía uno de ejemplo.
     umbral_m = int(P().get("umbral_masivo", 4))
+    de_frase = {25, *(int(x) for x in P().lectura_fina.get("puntos", []))}
     grupos: Dict[Tuple, List[Dict[str, Any]]] = collections.defaultdict(list)
     for h in hs:
         if h["punto"] == 46:
             grupos[(", ".join(h.get("grupo46_proveedores") or [h["proveedor"]]), 46, f"grupo {h.get('grupo46')}")].append(h)
+        elif h["punto"] in de_frase:
+            grupos[(h["proveedor"], h["punto"], EX.clave_busqueda(str(h.get("cita") or h.get("detectado") or ""))[:80])].append(h)
         elif h["punto"] != 20:
             grupos[(h["proveedor"], h["punto"], _clave_defecto(h))].append(h)
     masivos = {k: v for k, v in grupos.items() if len({h["archivo"] for h in v}) >= umbral_m}

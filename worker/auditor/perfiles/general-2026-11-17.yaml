@@ -1,0 +1,149 @@
+# Perfil «general» 17-nov-2026: a la par con la auditoría original de la auditora (lote de 4 folios,
+# oct-2026, hecha con Claude y revisión manual). Hereda del 13b y solo declara lo que cambia.
+#
+# Qué cambia respecto al 13b:
+#   · Lectura fina NUEVA: una llamada más por documento, solo texto, para 25, 30, 40 y 41 (frase por
+#     frase). La llamada principal deja el 25.
+#   · Pto 25: guía explícita de lo que se busca; las palabras pegadas las marca el código (geometria.py).
+#   · Pto 27: un nodo de diagrama que termina en preposición o artículo sin cerrar la idea es hallazgo.
+#   · Pto 28: se revierte «cierre del año» como periodo forzado (la auditora lo descarta).
+#   · Pto 30: también la documentación, estudios o anexos que se afirman y no están en el folio.
+#   · Pto 37: no aplica a la CONSTANCIA. Pto 38: la prosa genérica ya no se marca aquí (va en el 37).
+#   · Pto 40 se REACTIVA solo para la conformidad que no se apoya en el trabajo (PENDIENTE revisora).
+#   · Pto 41: sin el «Concepto amparado» breve de la constancia.
+#   · Pto 18: el logo reducido del encabezado de páginas interiores no es hallazgo.
+#   · Pto 37: va en cada ENTREGABLE y COMPLEMENTO; sin ningún dato propio, «ante la duda» no aplica.
+#   · Texto completo: hasta 60,000 caracteres por PDF (antes 26,000 cortaba las últimas páginas).
+#   · Exclusiones: se reescribe la lista completa. La regla de oro ya no cubre lo evidente (25 con
+#     corrección propuesta, 27 nodo cortado, 37 sin datos propios); se agregan conformidad con solo
+#     firmas, pronombre con sustantivo colectivo, «cierre del año», concepto amparado breve y logo
+#     del encabezado.
+#   · El pto 46 (templetes, por código) no cambia: la auditora no lo evalúa; queda a decisión de la
+#     revisora.
+id: general
+version: "2026-11-17"
+extiende: general@2026-11-13b
+descripcion: "Catálogo de Auditoría General (bloques 1 a 6, 9-nov-2026) · a la par con la auditora (17-nov): lectura fina 25/30/40/41"
+
+# Los ENTREGABLE de 11-12 páginas pasan de 29,000 caracteres: con el tope de 26,000 la IA no veía las
+# últimas dos o tres páginas (los errores de la pág. 10 nunca llegaban).
+max_caracteres_por_pdf: 60000
+
+lectura_fina:
+  activo: true
+  puntos: [25, 30, 40, 41]
+  quitar_de_principal: [25]
+  max_tokens_salida: 8000
+  guia: |
+    QUÉ BUSCAR EN EL PTO 25 (cada caso es un hallazgo; "tipo": "gramatica" o "redaccion"):
+    - Palabra que no encaja en la frase aunque esté bien escrita: un sustantivo que no tiene sentido
+      ahí («la relación con el cliente requiere inventario» por «constancia», «evitar sobrantes de
+      liquidez» por «faltantes»), sobre todo si la frase solo se entiende cambiándolo por otro; suele
+      repetirse la misma palabra fuera de lugar en varias páginas del mismo proveedor: cuando encuentres
+      una, busca esa palabra en TODO el documento y reporta cada página donde tenga el mismo mal uso.
+    - Parónimos confundidos: prever/prevenir, actitud/aptitud, infringir/infligir, adolecer/carecer,
+      absolver/absorber, perjuicio/prejuicio, desapercibido/inadvertido, especia/especie.
+    - Verbo mal conjugado o equivocado («permitio» por «permitió», «proveyendo» por «previniendo»,
+      «preveer» por «prever»).
+    - Concordancia: con «se» impersonal y complemento con «a» el verbo va en singular («se ha
+      contactado a los proveedores», no «se han contactado a los proveedores»); sujeto y verbo que no
+      concuerdan en número.
+    - Preposición que no corresponde («dar certeza del proceso» por «al proceso»).
+    - Palabra que falta o sobra («Los especialistas de la analizan», «para que se lo pueda»).
+    - Redundancia o repetición torpe («incluye la inclusión», «permite permitir»).
+    - Referencia sin antecedente: «ese control», «dicho proceso» cuando el texto nunca lo mencionó.
+    - Término técnico, contable o fiscal mal usado («pasivo» por «activo», «inventario» para
+      maquinaria propia, «deducible» por «acreditable»).
+    - Frase mal armada que no se entiende al leerla completa.
+    Si al leer una frase tú mismo cambiarías una palabra para que quede correcta, es hallazgo: no la
+    descartes porque «se entiende el sentido» ni «ante la duda».
+    La "correccion" es la frase corregida con el cambio mínimo.
+    PTO 30: compara toda mención de «documentación soporte», estudios, anexos, reportes o evidencias
+    con la lista de ARCHIVOS QUE INTEGRAN EL FOLIO; si el texto afirma que existe algo que no está
+    ahí, es hallazgo.
+    PTO 40: frases que dan por buena la operación sin apoyarse en el trabajo hecho.
+    PTO 41: cada frase circular o de plantilla, aunque haya varias en el documento.
+
+puntos:
+  18: {desc: "Visible, completo, nítido, de la empresa que emite y con los colores del logo fuente: un logo en
+              otro color (p. ej. en blanco) o una imagen distinta es hallazgo, una sola vez por archivo.
+              Compáralo con la imagen «LOGO FUENTE DEL PROVEEDOR» cuando venga; se juzga el de la PORTADA.
+              El logo reducido o sobre recuadro blanco del encabezado de las páginas interiores es diseño y
+              no es hallazgo. El código ya marca el logo de otro proveedor y el mismo logo en otro color: no
+              los repitas."}
+  25: {desc: "Errores gramaticales (\"tipo\": \"gramatica\") y de redacción o claridad que afecten la calidad
+              (\"tipo\": \"redaccion\"). Formato corto: basta archivo, punto, pagina, tipo, cita y
+              \"correccion\" (la frase corregida). Lee todas las páginas frase por frase; la regla «ante la
+              duda» no aplica a errores evidentes. NO reportes faltas de tilde (las revisa el código) ni la
+              concordancia de género. Las palabras pegadas después de negritas o de dos puntos también las
+              marca el código: no las repitas."}
+  27: {desc: "Cajas o etiquetas cortadas, títulos inconsistentes, nodos ilegibles. Un nodo o recuadro de
+              diagrama cuyo texto termina en preposición, artículo o adjetivo sin cerrar la idea («…revisión
+              de», «…que entregan los», «…control por») tiene el texto cortado y SÍ es hallazgo: la regla
+              «ante la duda» no aplica aquí. Los textos encimados ya los mide el código."}
+  28: {desc: "(a) basta la fecha de la portada si es la correcta conforme a la Gobernanza/XML, pero toda fecha
+              que el documento traiga o pida (campo «Fecha», bitácora, acta, entrega) debe ser correcta y
+              coherente con el CFDI; (b) sin expresiones de tiempo relativas o ambiguas ni periodos forzados
+              que contradigan el CFDI. «Hacia el cierre del año» o «fin de año» como contexto general NO es
+              hallazgo. El código ya marca los años posteriores al CFDI y los periodos de otro año: no los
+              repitas."}
+  30: {desc: "No autonombrarse «entregable/complemento» ni citar anexos inexistentes. En texto, dentro de
+              imágenes o diagramas (páginas como imagen) y en encabezados, pies o marcas de agua. También es
+              hallazgo afirmar que existe documentación soporte, un estudio, un reporte o una evidencia que
+              no está entre los archivos del folio («el informe técnico anexo confirma…» cuando el folio no
+              trae ese informe)."}
+  37: {desc: "Refleja diferencias reales de la operación (sucursales, puestos, alcances, volúmenes). La falta de
+              personalización es hallazgo: uno solo de este punto por documento, con la cita más
+              representativa. Si el documento no trae NINGÚN dato propio de esta operación (qué se hizo,
+              fechas dentro del periodo, alcance o volumen, quién participó, resultado) y describe el
+              servicio en general («suele comprender», «este tipo de servicio»), SÍ es hallazgo: «ante la
+              duda» no aplica. Va en CADA ENTREGABLE y COMPLEMENTO por separado, aunque vengan en la misma
+              llamada del folio. No aplica a la CONSTANCIA (formato breve)."}
+  38: {desc: "Datos concretos (y técnicos en servicios técnicos) que demuestran el trabajo. SÍ es hallazgo la
+              bitácora o registro de actividades cuyo único responsable es «Personal del proveedor» sin
+              actividades por día. La prosa genérica sin responsables, horas ni lugares NO se marca en este
+              punto: esa falta de datos propios va como personalización (pto 37). Que el folio no traiga
+              bitácora tampoco es hallazgo de este punto."}
+  40: {retirado: false,
+       desc: "PENDIENTE revisora. Solo frases que, ante el SAT, quitan sustento a la operación: dar por
+              conforme o aceptado el servicio por entender el concepto y no por haber revisado el trabajo
+              («la aceptación se da al comprender el alcance del servicio»). Fechas, cantidades u
+              horas imposibles siguen en 28 o 35."}
+  41: {desc: "Placeholders o frases guía de plantilla sin reemplazar, incluidos los que viven en viñetas o
+              recuadros (revisar también en páginas como imagen). También es relleno de plantilla la frase
+              circular que solo repite el nombre del concepto («El servicio amparado es el <concepto>»,
+              «Su finalidad es el <concepto>»): cada una es un hallazgo. La sección «Concepto amparado»
+              breve de la CONSTANCIA no es hallazgo cuando el concepto completo está en su identificación y
+              tabla. El código ya marca los patrones fijos y las etiquetas sin valor: no los repitas."}
+
+# Texto completo (reemplaza al heredado): quita «el pto 40 ya no se registra».
+instrucciones: |
+  Paso 0: clasifica la operación como BIENES, SERVICIOS o MIXTO y úsalo para juzgar
+  qué evidencia corresponde (pto 38).
+  Si el documento dice algo que solo se sostiene con el propio entregable (sin
+  documentos preexistentes del cliente o proveedor), no es hallazgo por sí mismo;
+  descríbelo en "descartados" con el motivo «depende solo del entregable».
+  Fechas, cantidades u horas imposibles o resultados inverosímiles van en el punto que corresponda
+  (28, 35 o 39); el pto 40 es solo para la conformidad sin sustento en el trabajo.
+  Pto 25 en formato corto: {"archivo": "...", "punto": 25, "pagina": 3, "tipo": "gramatica",
+  "cita": "...", "correccion": "..."}; no hacen falta los demás campos.
+
+# Lista completa (reemplaza a la heredada): la regla de oro deja de cubrir lo evidente.
+exclusiones:
+  - Concordancia de género (masculino/femenino).
+  - 'Ortografía y acentos: los revisa el código (hoja ORTOGRAFÍA).'
+  - Firmas sin nombre, cargo ni rúbrica, aunque diga «bajo protesta de decir verdad»; tampoco la página que solo trae el bloque de firmas.
+  - 'Temporalidad (pto 28): si la fecha de la portada es la correcta conforme a la Gobernanza/XML, basta; no se exige dentro del texto. Pero toda fecha que el documento sí traiga o pida debe ser correcta, y las expresiones relativas SÍ se marcan.'
+  - 'Instrucciones internas impresas (pto 25): frases de generación filtradas al texto.'
+  - Servicios narrados como mercancía (ptos 26 y 35).
+  - 'Avería o ajuste reportado y luego resuelto (pto 31): son momentos distintos.'
+  - 'Imágenes (pto 20): solo la contradicción evidente con el concepto; ante concepto opaco o duda, no se marca. Documento sin fotografías: no es hallazgo.'
+  - 'Folio tipo documental «D» (espejo) sin ENTREGABLE: no es hallazgo.'
+  - 'Lo que sí puede repetirse entre documentos: logo, membrete, encabezado y pie, datos legales del proveedor, bloque de firmas y encabezados del desglose (el pto 46 lo mide el código).'
+  - 'Con espejo: cuerpo más amplio que el concepto real si es congruente con el espejo; redacción distinta al texto espejo; diferencias de cifras espejo vs normal (manda la normal); no mencionar los supuestos por validar (lo prohibido es afirmarlos).'
+  - «Hacia el cierre del año», «fin de año» o «tramo final del año» usados como contexto general (pto 28).
+  - Sección «Concepto amparado» breve de la CONSTANCIA cuando el concepto completo está en su identificación y tabla (ptos 36 y 41).
+  - Logo reducido o sobre recuadro blanco en el encabezado de las páginas interiores (pto 18).
+  - 'Sección «Conformidad» que solo trae el bloque de firmas o el nombre de las partes: no es hallazgo en ningún punto (27, 36 ni 40).'
+  - 'Concordancia de un pronombre con un sustantivo colectivo («el equipo… apoyarlos»): es concordancia de género o número, no se marca (pto 25).'
+  - 'Regla de oro: ante la duda, no hay hallazgo. NO aplica a un error de redacción para el que tú mismo propones la corrección (pto 25), a un nodo de diagrama cortado (pto 27) ni a un documento sin ningún dato propio de la operación (pto 37).'

@@ -49,7 +49,29 @@ imagen. Si no hay imágenes, no los reportes.
 {fuentes}
 NO SE MARCAN como hallazgo (ajustes vigentes):
 {exclusiones}
+"""
 
+# Segunda llamada por documento, solo con texto: lo que la auditora encuentra leyendo frase por frase
+# y que se pierde cuando el modelo revisa todos los puntos a la vez con imágenes.
+PLANTILLA_LECTURA = """Eres corrector de estilo y auditor de materialidad fiscal en México (art. 69-B del
+CFF). Recibes el texto de UN archivo PDF del expediente que sustenta un CFDI. Otra revisión ya cubre
+el diseño, las imágenes, los datos contra el CFDI y la personalización; tú haces SOLO la lectura fina.
+Catálogo aplicado: {id}@{version}.
+
+Lee el documento completo, página por página y frase por frase, sin saltarte ninguna, y revisa
+SOLO estos puntos:
+
+{puntos}
+
+{guia}
+Reporta CADA caso por separado (una frase, un hallazgo), aunque haya varios en la misma página o el
+mismo defecto se repita en otra. Un error evidente no se excusa con «ante la duda».
+
+NO SE MARCAN como hallazgo (ajustes vigentes):
+{exclusiones}
+"""
+
+PLANTILLA_RESPUESTA = """
 CONTROL DE FALSOS POSITIVOS. Un hallazgo solo existe si respondes las cinco
 preguntas con evidencia: qué detectaste (punto del catálogo), en qué archivo, en
 qué página, contra qué dato lo comparas (espejo/gobernanza del folio, otra página,
@@ -76,6 +98,8 @@ folio en el mismo objeto; el criterio de materialidad es el del CFDI):
     "detectado": "...", "contraste": "...", "porque": "...", "accion": "..."}}],
   "descartados": [{{"archivo": "...", "punto": 37, "candidato": "...", "motivo": "..."}}]}}
 """
+PLANTILLA_SISTEMA += PLANTILLA_RESPUESTA
+PLANTILLA_LECTURA += PLANTILLA_RESPUESTA
 
 
 def _fusionar(base: Dict[str, Any], extra: Dict[str, Any]) -> Dict[str, Any]:
@@ -155,10 +179,23 @@ class Perfil:
     def nombre(self, punto: int) -> str:
         return self.puntos.get(punto, {}).get("nombre", f"Punto {punto}")
 
+    @property
+    def lectura_fina(self) -> Dict[str, Any]:
+        """Segunda llamada por documento, solo texto (`lectura_fina: {activo, puntos, quitar_de_principal,
+        guia, max_tokens_salida}`). Vacío si el perfil no la activa."""
+        lf = self.datos.get("lectura_fina") or {}
+        return lf if lf.get("activo") else {}
+
     # -------------------------------------------------------------- prompt
-    def sistema(self) -> str:
+    def sistema(self, pasada: str = "principal") -> str:
+        lf = self.lectura_fina
+        if pasada == "lectura":
+            puntos = [k for k in self.puntos_modelo if k in {int(x) for x in lf.get("puntos", [])}]
+        else:
+            fuera = {int(x) for x in lf.get("quitar_de_principal", [])}
+            puntos = [k for k in self.puntos_modelo if k not in fuera]
         lineas = []
-        for k in self.puntos_modelo:
+        for k in puntos:
             p = self.puntos[k]
             marca = " (visual)" if p.get("visual") else ""
             if p.get("requiere_fuente"):
@@ -171,6 +208,11 @@ class Perfil:
                 fuentes += f"\nFUENTE «{nombre}»:\n{f['instrucciones'].strip()}\n"
         excl = "\n".join(f"{i}. {x}" for i, x in enumerate(self.datos.get("exclusiones", []), start=1))
         extra = (self.datos.get("instrucciones") or "").strip()
+        if pasada == "lectura":
+            return PLANTILLA_LECTURA.format(
+                id=self.datos["id"], version=self.datos["version"], puntos="\n".join(lineas),
+                guia=(str(lf.get("guia") or "").strip() + "\n") if lf.get("guia") else "",
+                exclusiones=excl or "(ninguna)", instrucciones=("\n" + extra + "\n") if extra else "")
         texto = PLANTILLA_SISTEMA.format(
             id=self.datos["id"], version=self.datos["version"], puntos="\n".join(lineas),
             visuales=", ".join(str(x) for x in self.puntos_visuales) or "ninguno",
@@ -202,6 +244,9 @@ class Perfil:
                 p.append(f"regla del pto {r.get('punto')}: regex inválido ({e})")
             if str(r.get("punto")) not in {str(k) for k in self.datos.get("puntos", {})}:
                 p.append(f"regla con punto {r.get('punto')} que no está en el catálogo")
+        for x in self.lectura_fina.get("puntos", []):
+            if int(x) not in self.puntos_modelo:
+                p.append(f"lectura_fina: el pto {x} no es de lectura con modelo")
         for k in (self.datos.get("agregar") or {}):
             if k not in AGREGABLES:
                 p.append(f"agregar.{k} no se admite (solo {', '.join(AGREGABLES)})")

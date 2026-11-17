@@ -226,6 +226,31 @@ def registros_por_folio(grupos: Dict[str, List[Dict[str, Any]]], sis: str,
     return registros, mapa
 
 
+def registros_lectura(grupos: Dict[str, List[Dict[str, Any]]], perfil: Any) -> Tuple[List[str], Dict[str, Dict[str, Any]]]:
+    """Lectura fina: una llamada más por documento, solo con su texto (sin imágenes), para los puntos de
+    redacción que se pierden cuando el modelo revisa todo el catálogo a la vez. Lleva la lista de
+    archivos del folio para que el pto 30 sepa qué documentos existen de verdad."""
+    lf = perfil.lectura_fina
+    sis = perfil.sistema("lectura")
+    max_tok = int(lf.get("max_tokens_salida", 6000))
+    registros: List[str] = []
+    mapa: Dict[str, Dict[str, Any]] = {}
+    for partes in grupos.values():
+        del_folio = "\n".join(f"- {p['doc']['archivo']}" for p in partes)
+        for p in partes:
+            d = p["doc"]
+            rid = hashlib.sha256(f"{d['sha256']}|lectura".encode()).hexdigest()[:24]
+            usuario = re.sub(r"PÁGINAS QUE VIENEN COMO IMAGEN:[^\n]*\n\n", "", p["usuario"])
+            texto = f"ARCHIVOS QUE INTEGRAN EL FOLIO (no hay otros):\n{del_folio}\n\n{usuario}"
+            registros.append(json.dumps({"recordId": rid, "modelInput": {
+                "anthropic_version": "bedrock-2023-05-31", "max_tokens": max_tok, "temperature": 0,
+                "system": sis, "messages": [{"role": "user", "content": [{"type": "text", "text": texto}]}],
+            }}, ensure_ascii=False))
+            mapa[rid] = {"documentos": [{**d, "paginas_imagen": []}], "perfil": perfil.ref, "pasada": "lectura",
+                         "tokens_estimados": int((len(sis) + len(texto)) / CHARS_POR_TOKEN)}
+    return registros, mapa
+
+
 def preparar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, Any]:
     paq = materializar(nube, tarea["manifiesto"], tarea["archivos"], dir_tarea)
     m = paq.manifiesto
@@ -372,11 +397,15 @@ def preparar(nube: Nube, tarea: Dict[str, Any], dir_tarea: Path) -> Dict[str, An
         por_sha[info["sha256"]] = doc_mapa
         llave = ficha.get("uuid") or ficha.get("folio")
         clave = f"{info.get('proveedor', '')}|{llave}" if llave else f"|{nombre}"
-        grupos.setdefault(clave, []).append({"doc": doc_mapa, "contenido": contenido,
+        grupos.setdefault(clave, []).append({"doc": doc_mapa, "contenido": contenido, "usuario": usuario,
                                              "tokens": int(len(usuario) / CHARS_POR_TOKEN)
                                              + TOKENS_POR_IMAGEN * len(imagenes)})
 
     registros, mapa = registros_por_folio(grupos, sis, perfil)
+    if perfil.lectura_fina:
+        r_lf, m_lf = registros_lectura(grupos, perfil)
+        registros += r_lf
+        mapa.update(m_lf)
 
     tid = tarea["task_id"]
     if registros:
