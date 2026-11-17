@@ -1,0 +1,71 @@
+# Perfil «general» 17c: corrige el pto 25 del 17b. Hereda del 17b y solo declara lo que cambia.
+#
+# Qué cambia respecto al 17b:
+#   · Pto 25: la exclusión de estilo del 17b se aplicaba a todo el punto y la IA dejó de reportar errores
+#     de la lista (MOREIRAS bajó de 19 a 17 y 16 de los 21 de la auditora en dos corridas: se perdieron
+#     «se han seleccionado a las partes», «capital de trabajo», «comprende la comprensión»). Ahora la
+#     lista de lo que se busca siempre es hallazgo y la exclusión de estilo solo toca la «redaccion»
+#     por claridad que no está en la lista.
+id: general
+version: "2026-11-17c"
+extiende: general@2026-11-17b
+descripcion: "Catálogo de Auditoría General (bloques 1 a 6, 9-nov-2026) · a la par con la auditora (17c): 25 con su lista completa, sin estilo; 40 con su criterio; 30 autonombre y documentos inexistentes"
+
+lectura_fina:
+  guia: |
+    QUÉ BUSCAR EN EL PTO 25 (cada caso es un hallazgo; "tipo": "gramatica" o "redaccion"):
+    - Palabra que no encaja en la frase aunque esté bien escrita: un sustantivo que no tiene sentido
+      ahí («la relación con el cliente requiere inventario» por «constancia», «evitar sobrantes de
+      liquidez» por «faltantes»), sobre todo si la frase solo se entiende cambiándolo por otro; suele
+      repetirse la misma palabra fuera de lugar en varias páginas del mismo proveedor: cuando encuentres
+      una, busca esa palabra en TODO el documento y reporta cada página donde tenga el mismo mal uso.
+    - Parónimos confundidos: prever/prevenir, actitud/aptitud, infringir/infligir, adolecer/carecer,
+      absolver/absorber, perjuicio/prejuicio, desapercibido/inadvertido, especia/especie.
+    - Verbo mal conjugado o equivocado («permitio» por «permitió», «proveyendo» por «previniendo»,
+      «preveer» por «prever»).
+    - Concordancia: con «se» impersonal y complemento con «a» el verbo va en singular («se ha
+      contactado a los proveedores», no «se han contactado a los proveedores»); sujeto y verbo que no
+      concuerdan en número.
+    - Preposición que no corresponde («dar certeza del proceso» por «al proceso»).
+    - Palabra que falta o sobra («Los especialistas de la analizan», «para que se lo pueda»).
+    - Redundancia o repetición torpe («incluye la inclusión», «permite permitir»).
+    - Referencia sin antecedente: «ese control», «dicho proceso» cuando el texto nunca lo mencionó.
+    - Término técnico, contable o fiscal mal usado («pasivo» por «activo», «inventario» para
+      maquinaria propia, «deducible» por «acreditable»).
+    - Frase mal armada que no se entiende al leerla completa.
+    Si al leer una frase tú mismo cambiarías una palabra para que quede CORRECTA, es hallazgo: no la
+    descartes porque «se entiende el sentido» ni «ante la duda».
+    Todo lo de la lista anterior SIEMPRE es hallazgo, aunque la frase se entienda: un lector no
+    tiene que atorarse para que «se han contactado a los proveedores», «dicho procedimiento» sin
+    antecedente, una redundancia («incluye la inclusión») o un término contable mal usado sean error.
+    Solo para lo que NO está en la lista (lo que reportarías como «redaccion» por claridad), NO es
+    hallazgo: la frase correcta que solo podría quedar mejor; cambiar una palabra correcta por un
+    sinónimo; acortar, reordenar o hacer más formal una frase que ya se entiende; quitar un adjetivo
+    o un complemento que no estorba; cambiar nombres propios, de clientes, proveedores o productos;
+    corregir el contenido (fechas, montos, estado del servicio) en vez de la frase.
+    La "correccion" es la frase corregida con el cambio mínimo y debe ser distinta de la cita.
+    PTO 30: dos casos, cada uno es hallazgo.
+    (a) El documento se nombra a sí mismo como pieza del expediente: «entregable», «complemento»,
+      «soporte documental», «documento soporte», «anexo», «expediente», «tipo A/B/C/D» o similar, en
+      la portada, títulos, encabezados, pies o texto.
+    (b) Menciona otro documento que no existe: compara toda mención de documentación soporte,
+      estudios, dictámenes, informes, anexos, reportes, inventarios o evidencias con la lista de
+      ARCHIVOS QUE INTEGRAN EL FOLIO; si el texto dice que existe o que se revisó y no está ahí, es
+      hallazgo, aunque la mención sea genérica («la documentación soporte del servicio»).
+    NO es pto 30: una casilla, campo, sección o tabla del propio documento; el CFDI, el contrato o la
+    orden de compra cuando solo se citan como referencia de la operación.
+    PTO 40: solo cuando el documento dice que la conformidad o aceptación se da por entender, conocer
+    o comprender el concepto o el alcance del servicio, y no por haber revisado el trabajo. NO es
+    hallazgo que la conformidad se base en revisar documentos, en cotejar contra el CFDI, el contrato
+    o la orden, ni que no detalle qué se revisó.
+    PTO 41: cada frase circular o de plantilla, aunque haya varias en el documento.
+
+puntos:
+  25: {desc: "Errores gramaticales (\"tipo\": \"gramatica\") y de redacción que impiden entender la frase o
+              la hacen incorrecta (\"tipo\": \"redaccion\"); una mejora de estilo no es hallazgo, pero todo
+              lo de la guía de lectura fina sí lo es aunque la frase se entienda. Formato
+              corto: basta archivo, punto, pagina, tipo, cita y \"correccion\" (la frase corregida,
+              distinta de la cita). Lee todas las páginas frase por frase; la regla «ante la duda» no
+              aplica a errores evidentes. NO reportes faltas de tilde (las revisa el código) ni la
+              concordancia de género. Las palabras pegadas después de negritas o de dos puntos también las
+              marca el código: no las repitas."}
