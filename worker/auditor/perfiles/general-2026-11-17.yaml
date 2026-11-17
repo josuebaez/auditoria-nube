@@ -13,7 +13,8 @@
 #   · Pto 41: sin el «Concepto amparado» breve de la constancia.
 #   · Pto 18: el logo reducido del encabezado de páginas interiores no es hallazgo.
 #   · Pto 37: va en cada ENTREGABLE y COMPLEMENTO; sin ningún dato propio, «ante la duda» no aplica.
-#   · Texto completo: hasta 60,000 caracteres por PDF (antes 26,000 cortaba las últimas páginas).
+#   · Texto completo: hasta 150,000 caracteres por PDF (antes 26,000 cortaba las últimas páginas).
+#   · Revisión visual: hasta 20 páginas por PDF y 4 archivos por llamada (tope de 100 imágenes).
 #   · Exclusiones: se reescribe la lista completa. La regla de oro ya no cubre lo evidente (25 con
 #     corrección propuesta, 27 nodo cortado, 37 sin datos propios); se agregan conformidad con solo
 #     firmas, pronombre con sustantivo colectivo, «cierre del año», concepto amparado breve y logo
@@ -26,8 +27,19 @@ extiende: general@2026-11-13b
 descripcion: "Catálogo de Auditoría General (bloques 1 a 6, 9-nov-2026) · a la par con la auditora (17-nov): lectura fina 25/30/40/41"
 
 # Los ENTREGABLE de 11-12 páginas pasan de 29,000 caracteres: con el tope de 26,000 la IA no veía las
-# últimas dos o tres páginas (los errores de la pág. 10 nunca llegaban).
-max_caracteres_por_pdf: 60000
+# últimas dos o tres páginas (los errores de la pág. 10 nunca llegaban). 150,000 alcanza para unas 45
+# páginas densas (prueba del 17-nov: 45 págs = 101,155 caracteres = 29,500 tokens); solo se paga el
+# texto que el documento sí trae.
+max_caracteres_por_pdf: 150000
+
+# Revisión visual: hasta 20 páginas por PDF (antes 6; en un documento de 45 págs quedaban 31 figuras sin
+# ver). Las de figura propia van primero. Bedrock y la API aceptan máximo 100 imágenes por llamada
+# (medido con CountTokens: 101 → ValidationException) y cada documento lleva hasta 21 (20 páginas + el
+# logo fuente): con 4 archivos por llamada el folio queda en 84 como máximo; un folio con más archivos
+# se reparte en varias llamadas, por documento completo.
+render:
+  max_paginas_por_pdf: 20
+max_archivos_por_llamada: 4
 
 lectura_fina:
   activo: true
