@@ -8,6 +8,9 @@
 #   · Pto 40: solo el criterio de la auditora, la conformidad sustentada en entender o conocer el
 #     concepto. Basar la conformidad en revisar documentos o cotejar contra el CFDI no es hallazgo
 #     (en la re-auditoría salían 727, casi todas las constancias).
+#   · Pto 30: (a) nombrarse a sí mismo pieza del expediente, incluido «soporte documental»; (b) mencionar
+#     documentos que no están en el folio, aunque sea de forma genérica. Una casilla o sección del
+#     propio documento no cuenta (salía «casilla OBSERVACIÓN»).
 id: general
 version: "2026-11-17b"
 extiende: general@2026-11-17
@@ -43,9 +46,16 @@ lectura_fina:
     de clientes, proveedores o productos. Antes de reportar un caso de «redaccion», pregúntate: ¿un
     lector se equivoca o se atora al leer la frase como está? Si no, no lo reportes.
     La "correccion" es la frase corregida con el cambio mínimo y debe ser distinta de la cita.
-    PTO 30: compara toda mención de «documentación soporte», estudios, anexos, reportes o evidencias
-    con la lista de ARCHIVOS QUE INTEGRAN EL FOLIO; si el texto afirma que existe algo que no está
-    ahí, es hallazgo.
+    PTO 30: dos casos, cada uno es hallazgo.
+    (a) El documento se nombra a sí mismo como pieza del expediente: «entregable», «complemento»,
+      «soporte documental», «documento soporte», «anexo», «expediente», «tipo A/B/C/D» o similar, en
+      la portada, títulos, encabezados, pies o texto.
+    (b) Menciona otro documento que no existe: compara toda mención de documentación soporte,
+      estudios, dictámenes, informes, anexos, reportes, inventarios o evidencias con la lista de
+      ARCHIVOS QUE INTEGRAN EL FOLIO; si el texto dice que existe o que se revisó y no está ahí, es
+      hallazgo, aunque la mención sea genérica («la documentación soporte del servicio»).
+    NO es pto 30: una casilla, campo, sección o tabla del propio documento; el CFDI, el contrato o la
+    orden de compra cuando solo se citan como referencia de la operación.
     PTO 40: solo cuando el documento dice que la conformidad o aceptación se da por entender, conocer
     o comprender el concepto o el alcance del servicio, y no por haber revisado el trabajo. NO es
     hallazgo que la conformidad se base en revisar documentos, en cotejar contra el CFDI, el contrato
@@ -60,6 +70,12 @@ puntos:
               aplica a errores evidentes. NO reportes faltas de tilde (las revisa el código) ni la
               concordancia de género. Las palabras pegadas después de negritas o de dos puntos también las
               marca el código: no las repitas."}
+  30: {desc: "El documento no se menciona a sí mismo como pieza del expediente («entregable», «complemento»,
+              «soporte documental», «anexo») ni menciona documentos que no existen: toda documentación,
+              estudio, dictamen, informe, anexo o evidencia que el texto da por existente o revisada y no
+              está entre los archivos del folio es hallazgo, aunque la mención sea genérica. En texto,
+              dentro de imágenes o diagramas (páginas como imagen) y en encabezados, pies o marcas de agua.
+              Una casilla o sección del propio documento no es pto 30."}
   40: {desc: "PENDIENTE revisora. Solo la conformidad o aceptación sustentada en entender o conocer el
               concepto y no en haber revisado el trabajo («la aceptación se da al comprender el alcance del
               servicio», «se tiene por conforme en atención al entendimiento del concepto»). Que la
