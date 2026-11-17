@@ -1,0 +1,70 @@
+# Perfil «general» 17d: el pto 25 vuelve a ser el del 17-nov (el que llegó a 19-20 de los 21 de la
+# auditora); del 17b se quedan el 30 y el 40. Hereda del 17-nov y solo declara lo que cambia.
+#
+# Qué cambia respecto al 17-nov:
+#   · Pto 40: solo el criterio de la auditora, la conformidad sustentada en entender o conocer el
+#     concepto. Basar la conformidad en revisar documentos o cotejar contra el CFDI no es hallazgo.
+#   · Pto 30: (a) nombrarse a sí mismo pieza del expediente, incluido «soporte documental»; (b) mencionar
+#     documentos que no están en el folio, aunque sea de forma genérica. Una casilla o sección del
+#     propio documento no cuenta.
+#   · Pto 25 sin cambios: la exclusión de estilo del 17b/17c hizo que la IA dejara errores de la lista
+#     (MOREIRAS 17 y 16 de 21). El código sí descarta la corrección idéntica a la cita (capa2.py).
+id: general
+version: "2026-11-17d"
+extiende: general@2026-11-17
+descripcion: "Catálogo de Auditoría General (bloques 1 a 6, 9-nov-2026) · a la par con la auditora (17d): 25 del 17-nov, 40 con su criterio, 30 autonombre y documentos inexistentes"
+
+lectura_fina:
+  guia: |
+    QUÉ BUSCAR EN EL PTO 25 (cada caso es un hallazgo; "tipo": "gramatica" o "redaccion"):
+    - Palabra que no encaja en la frase aunque esté bien escrita: un sustantivo que no tiene sentido
+      ahí («la relación con el cliente requiere inventario» por «constancia», «evitar sobrantes de
+      liquidez» por «faltantes»), sobre todo si la frase solo se entiende cambiándolo por otro; suele
+      repetirse la misma palabra fuera de lugar en varias páginas del mismo proveedor: cuando encuentres
+      una, busca esa palabra en TODO el documento y reporta cada página donde tenga el mismo mal uso.
+    - Parónimos confundidos: prever/prevenir, actitud/aptitud, infringir/infligir, adolecer/carecer,
+      absolver/absorber, perjuicio/prejuicio, desapercibido/inadvertido, especia/especie.
+    - Verbo mal conjugado o equivocado («permitio» por «permitió», «proveyendo» por «previniendo»,
+      «preveer» por «prever»).
+    - Concordancia: con «se» impersonal y complemento con «a» el verbo va en singular («se ha
+      contactado a los proveedores», no «se han contactado a los proveedores»); sujeto y verbo que no
+      concuerdan en número.
+    - Preposición que no corresponde («dar certeza del proceso» por «al proceso»).
+    - Palabra que falta o sobra («Los especialistas de la analizan», «para que se lo pueda»).
+    - Redundancia o repetición torpe («incluye la inclusión», «permite permitir»).
+    - Referencia sin antecedente: «ese control», «dicho proceso» cuando el texto nunca lo mencionó.
+    - Término técnico, contable o fiscal mal usado («pasivo» por «activo», «inventario» para
+      maquinaria propia, «deducible» por «acreditable»).
+    - Frase mal armada que no se entiende al leerla completa.
+    Si al leer una frase tú mismo cambiarías una palabra para que quede correcta, es hallazgo: no la
+    descartes porque «se entiende el sentido» ni «ante la duda».
+    La "correccion" es la frase corregida con el cambio mínimo.
+    PTO 30: dos casos, cada uno es hallazgo.
+    (a) El documento se nombra a sí mismo como pieza del expediente: «entregable», «complemento»,
+      «soporte documental», «documento soporte», «anexo», «expediente», «tipo A/B/C/D» o similar, en
+      la portada, títulos, encabezados, pies o texto.
+    (b) Menciona otro documento que no existe: compara toda mención de documentación soporte,
+      estudios, dictámenes, informes, anexos, reportes, inventarios o evidencias con la lista de
+      ARCHIVOS QUE INTEGRAN EL FOLIO; si el texto dice que existe o que se revisó y no está ahí, es
+      hallazgo, aunque la mención sea genérica («la documentación soporte del servicio»).
+    NO es pto 30: una casilla, campo, sección o tabla del propio documento; el CFDI, el contrato o la
+    orden de compra cuando solo se citan como referencia de la operación.
+    PTO 40: solo cuando el documento dice que la conformidad o aceptación se da por entender, conocer
+    o comprender el concepto o el alcance del servicio, y no por haber revisado el trabajo. NO es
+    hallazgo que la conformidad se base en revisar documentos, en cotejar contra el CFDI, el contrato
+    o la orden, ni que no detalle qué se revisó.
+    PTO 41: cada frase circular o de plantilla, aunque haya varias en el documento.
+
+puntos:
+  30: {desc: "El documento no se menciona a sí mismo como pieza del expediente («entregable», «complemento»,
+              «soporte documental», «anexo») ni menciona documentos que no existen: toda documentación,
+              estudio, dictamen, informe, anexo o evidencia que el texto da por existente o revisada y no
+              está entre los archivos del folio es hallazgo, aunque la mención sea genérica. En texto,
+              dentro de imágenes o diagramas (páginas como imagen) y en encabezados, pies o marcas de agua.
+              Una casilla o sección del propio documento no es pto 30."}
+  40: {desc: "PENDIENTE revisora. Solo la conformidad o aceptación sustentada en entender o conocer el
+              concepto y no en haber revisado el trabajo («la aceptación se da al comprender el alcance del
+              servicio», «se tiene por conforme en atención al entendimiento del concepto»). Que la
+              conformidad se base en revisión documental, en cotejar contra el CFDI o el contrato, o que no
+              detalle qué se revisó, NO es hallazgo. Fechas, cantidades u horas imposibles siguen en 28
+              o 35."}

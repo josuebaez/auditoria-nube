@@ -1,0 +1,8 @@
+# Variante del perfil general que SÍ inserta las capturas en el Excel (con el recuadro rojo sobre la
+# cita). Solo declara lo que cambia; lo demás lo hereda.
+id: general-con-capturas
+version: "2026-11-17d"
+extiende: general@2026-11-17d
+descripcion: "Catálogo general (bloques 1 a 6, 9-nov-2026; a la par con la auditora 17d) con capturas ancladas en las celdas IMAGEN"
+formato:
+  imagenes: insertar
