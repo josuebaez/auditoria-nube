@@ -717,6 +717,9 @@ def validar(h: Dict[str, Any], doc: Optional[EX.Documento], paginas_imagen: List
     if req and req not in (con_fuentes or []):
         return False, f"el punto {punto} requiere {req} y este folio no la tiene"
     if punto == 25:
+        corr = h.get("correccion")
+        if corr and str(corr).split() == str(h.get("cita") or "").split():
+            return False, "la corrección es igual a la cita"
         _completar_gramatica(h)
     if _firma_sin_datos(h):
         return False, "firmas sin nombre, cargo ni rúbrica: no son hallazgo (catálogo)"
