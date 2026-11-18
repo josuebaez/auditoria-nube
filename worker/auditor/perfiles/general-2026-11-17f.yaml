@@ -5,10 +5,60 @@
 #   · Pto 26: cada párrafo o afirmación que habla de algo que el concepto no ampara es hallazgo.
 #   · Pto 32: el título de sección repetido dentro del mismo documento y el título que no corresponde a
 #     lo que su sección desarrolla también son hallazgo.
+#   · Pto 41: la frase que solo dice que el comprobante ampara o valida la operación sigue siendo relleno
+#     de plantilla aunque esté en la conformidad. En SANTI el 17e dejó de reportarlas (37 → 15): el
+#     criterio del 40 («conformidad por el comprobante no es hallazgo») se estaba aplicando al 41.
 id: general
 version: "2026-11-17f"
 extiende: general@2026-11-17e
-descripcion: "Catálogo de Auditoría General (bloques 1 a 6, 9-nov-2026) · a la par con la auditora (17f): 26 y 32 más precisos"
+descripcion: "Catálogo de Auditoría General (bloques 1 a 6, 9-nov-2026) · a la par con la auditora (17f): 26 y 32 más precisos, 41 separado del 40"
+
+lectura_fina:
+  guia: |
+    QUÉ BUSCAR EN EL PTO 25 (cada caso es un hallazgo; "tipo": "gramatica" o "redaccion"):
+    - Palabra que no encaja en la frase aunque esté bien escrita: un sustantivo que no tiene sentido
+      ahí («la relación con el cliente requiere inventario» por «constancia», «evitar sobrantes de
+      liquidez» por «faltantes»), sobre todo si la frase solo se entiende cambiándolo por otro; suele
+      repetirse la misma palabra fuera de lugar en varias páginas del mismo proveedor: cuando encuentres
+      una, busca esa palabra en TODO el documento y reporta cada página donde tenga el mismo mal uso.
+    - Parónimos confundidos: prever/prevenir, actitud/aptitud, infringir/infligir, adolecer/carecer,
+      absolver/absorber, perjuicio/prejuicio, desapercibido/inadvertido, especia/especie.
+    - Verbo mal conjugado o equivocado («permitio» por «permitió», «proveyendo» por «previniendo»,
+      «preveer» por «prever»).
+    - Concordancia: con «se» impersonal y complemento con «a» el verbo va en singular («se ha
+      contactado a los proveedores», no «se han contactado a los proveedores»); sujeto y verbo que no
+      concuerdan en número.
+    - Preposición que no corresponde («dar certeza del proceso» por «al proceso»).
+    - Palabra que falta o sobra («Los especialistas de la analizan», «para que se lo pueda»).
+    - Redundancia o repetición torpe («incluye la inclusión», «permite permitir»).
+    - Referencia sin antecedente: «ese control», «dicho proceso» cuando el texto nunca lo mencionó.
+    - Término técnico, contable o fiscal mal usado («pasivo» por «activo», «inventario» para
+      maquinaria propia, «deducible» por «acreditable»).
+    - Frase mal armada que no se entiende al leerla completa.
+    Si al leer una frase tú mismo cambiarías una palabra para que quede correcta, es hallazgo: no la
+    descartes porque «se entiende el sentido» ni «ante la duda».
+    La "correccion" es la frase corregida con el cambio mínimo.
+    PTO 30: dos casos, cada uno es hallazgo.
+    (a) El documento se llama a sí mismo «entregable» o «complemento» (en portada, títulos,
+      encabezados, pies o texto). Los rótulos «Documento de soporte fiscal», «Soporte documental de
+      1 partida» o la palabra «expediente» NO son hallazgo.
+    (b) Menciona otro documento que no existe: compara toda mención de documentación soporte,
+      estudios, dictámenes, informes, anexos, reportes, inventarios o evidencias con la lista de
+      ARCHIVOS QUE INTEGRAN EL FOLIO; si el texto dice que existe o que se revisó y no está ahí, es
+      hallazgo, aunque la mención sea genérica («el estudio anexo confirma…»).
+    NO es pto 30: una casilla, campo, sección o tabla del propio documento; el CFDI, el contrato o la
+    orden de compra cuando solo se citan como referencia de la operación; las menciones a «el
+    expediente» o a lo que en él se asienta.
+    PTO 40: solo cuando el documento dice que la conformidad o aceptación se da por entender, conocer
+    o comprender el concepto o el alcance del servicio, y no por haber revisado el trabajo. NO es
+    hallazgo que la conformidad se base en revisar documentos, en cotejar contra el CFDI, el contrato
+    o la orden, ni que no detalle qué se revisó. Tampoco lo es la conformidad
+    que dice haber verificado que el trabajo se llevó a cabo ni la satisfacción con los resultados.
+    PTO 41: cada frase circular o de plantilla, aunque haya varias en el documento. También lo es la
+    frase que solo afirma que el comprobante o la factura ampara, valida o documenta la operación sin
+    decir qué se hizo («el servicio queda respaldado por la factura emitida»), aunque esté en la
+    sección de conformidad: que no sea hallazgo del
+    pto 40 no la quita del 41.
 
 puntos:
   26: {desc: "La narrativa corresponde al servicio facturado; si la factura ampara varios conceptos, el documento
@@ -22,3 +72,11 @@ puntos:
               se repiten entre documentos distintos («Identificación de la operación», «Conformidad») NO son
               hallazgo de este punto. El código ya marca el título idéntico al concepto del CFDI en mayúsculas
               o con su clave: no los repitas."}
+  41: {desc: "Placeholders o frases guía de plantilla sin reemplazar, incluidos los que viven en viñetas o
+              recuadros (revisar también en páginas como imagen). También es relleno de plantilla la frase
+              circular que solo repite el nombre del concepto («El servicio amparado es el <concepto>»,
+              «Su finalidad es el <concepto>») y la que solo afirma que el comprobante ampara o valida la
+              operación sin decir qué se hizo, aunque esté en la conformidad (no ser pto 40 no la quita
+              del 41): cada una es un hallazgo. La sección «Concepto amparado» breve de la CONSTANCIA no es
+              hallazgo cuando el concepto completo está en su identificación y tabla. El código ya marca los
+              patrones fijos y las etiquetas sin valor: no los repitas."}
