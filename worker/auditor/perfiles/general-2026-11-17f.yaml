@@ -1,0 +1,24 @@
+# Perfil «general» 17f: el 17e con los ptos 26 y 32 más precisos (prueba de SANTI agosto, 17-nov).
+# Hereda del 17e y solo declara lo que cambia.
+#
+# Qué cambia respecto al 17e:
+#   · Pto 26: cada párrafo o afirmación que habla de algo que el concepto no ampara es hallazgo.
+#   · Pto 32: el título de sección repetido dentro del mismo documento y el título que no corresponde a
+#     lo que su sección desarrolla también son hallazgo.
+id: general
+version: "2026-11-17f"
+extiende: general@2026-11-17e
+descripcion: "Catálogo de Auditoría General (bloques 1 a 6, 9-nov-2026) · a la par con la auditora (17f): 26 y 32 más precisos"
+
+puntos:
+  26: {desc: "La narrativa corresponde al servicio facturado; si la factura ampara varios conceptos, el documento
+              los contempla TODOS. Es hallazgo cada párrafo o afirmación que habla de otra cosa que el concepto
+              no ampara: otro servicio u otra actividad, o problemas y objetivos del cliente que el concepto no
+              menciona (un servicio de nómina que dice resolver la caída de ventas). Desarrollar con más
+              detalle lo que el concepto sí ampara NO es hallazgo."}
+  32: {desc: "Títulos que describen el servicio real (no genéricos) y que son coherentes con el documento y con lo
+              que su sección desarrolla. Es hallazgo el mismo título de sección repetido dentro del mismo
+              documento y el título que no corresponde al contenido de su sección. Los títulos estándar que
+              se repiten entre documentos distintos («Identificación de la operación», «Conformidad») NO son
+              hallazgo de este punto. El código ya marca el título idéntico al concepto del CFDI en mayúsculas
+              o con su clave: no los repitas."}
